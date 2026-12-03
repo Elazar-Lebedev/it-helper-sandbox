@@ -1,0 +1,138 @@
+{
+ "name": "Factory: legit DHCP server + home router someone plugged in",
+ "floorplan": {
+  "width_m": 60,
+  "height_m": 30,
+  "walls": []
+ },
+ "devices": [
+  {
+   "name": "SW1",
+   "kind": "switch",
+   "ports": 12,
+   "x": 28,
+   "y": 10
+  },
+  {
+   "name": "SRV-R",
+   "kind": "router",
+   "x": 8,
+   "y": 6,
+   "boot_s": 55,
+   "interfaces": {
+    "GigabitEthernet0/0": {
+     "ip": "10.0.0.254",
+     "prefix": 24
+    }
+   },
+   "dhcp_pools": {
+    "LAN": {
+     "network": "10.0.0.0",
+     "prefix": 24,
+     "gateway": "10.0.0.254",
+     "dns": "10.0.0.53"
+    }
+   }
+  },
+  {
+   "name": "PC1",
+   "kind": "host",
+   "x": 10,
+   "y": 22
+  },
+  {
+   "name": "PC2",
+   "kind": "host",
+   "x": 18,
+   "y": 22
+  },
+  {
+   "name": "PC3",
+   "kind": "host",
+   "x": 26,
+   "y": 22
+  },
+  {
+   "name": "PC4",
+   "kind": "host",
+   "x": 34,
+   "y": 22
+  },
+  {
+   "name": "PC5",
+   "kind": "host",
+   "x": 42,
+   "y": 22
+  },
+  {
+   "name": "PC6",
+   "kind": "host",
+   "x": 50,
+   "y": 22
+  },
+  {
+   "name": "HOME1",
+   "kind": "homerouter",
+   "x": 48,
+   "y": 8
+  }
+ ],
+ "cables": [
+  {
+   "a": "SRV-R",
+   "a_if": "GigabitEthernet0/0",
+   "b": "SW1",
+   "b_if": "FastEthernet0/0",
+   "type": "cat6"
+  },
+  {
+   "a": "PC1",
+   "a_if": "eth0",
+   "b": "SW1",
+   "b_if": "FastEthernet0/1",
+   "type": "cat6"
+  },
+  {
+   "a": "PC2",
+   "a_if": "eth0",
+   "b": "SW1",
+   "b_if": "FastEthernet0/2",
+   "type": "cat6"
+  },
+  {
+   "a": "PC3",
+   "a_if": "eth0",
+   "b": "SW1",
+   "b_if": "FastEthernet0/3",
+   "type": "cat6"
+  },
+  {
+   "a": "PC4",
+   "a_if": "eth0",
+   "b": "SW1",
+   "b_if": "FastEthernet0/4",
+   "type": "cat6"
+  },
+  {
+   "a": "PC5",
+   "a_if": "eth0",
+   "b": "SW1",
+   "b_if": "FastEthernet0/5",
+   "type": "cat6"
+  },
+  {
+   "a": "PC6",
+   "a_if": "eth0",
+   "b": "SW1",
+   "b_if": "FastEthernet0/6",
+   "type": "cat6"
+  },
+  {
+   "a": "HOME1",
+   "a_if": "LAN1",
+   "b": "SW1",
+   "b_if": "FastEthernet0/7",
+   "type": "cat6"
+  }
+ ]
+}

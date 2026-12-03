@@ -80,6 +80,7 @@ class DhcpMessage:
     gateway: Optional[str] = None
     dns: Optional[str] = None
     prefix: Optional[int] = None
+    server_name: str = ""  # device that sent an Offer/ACK (for "who answered?" views)
 
     def summary(self) -> str:
         name = _DHCP_NAMES.get(self.msg_type, f"DHCP type={self.msg_type}")

@@ -678,7 +678,8 @@ def _sb_do(x_workspace, fn):
         try:
             fn(sb)
         except SandboxError as exc:
-            raise HTTPException(400, str(exc))
+            from fastapi.responses import JSONResponse
+            return JSONResponse(status_code=400, content={"detail": str(exc), "code": exc.code, "params": exc.params})
         w.positions = {k: dict(v) for k, v in sb.pos.items()}
         w.sessions = {k: v for k, v in w.sessions.items() if k in w.net.devices}
         return {"topology": w.topology(), "report": sb.refresh()}
@@ -697,6 +698,39 @@ def sandbox_move(body: dict, x_workspace: str | None = Header(default=None)):
 @app.post("/api/sandbox/device/delete")
 def sandbox_del_device(body: dict, x_workspace: str | None = Header(default=None)):
     return _sb_do(x_workspace, lambda sb: sb.remove_device(body["name"]))
+
+
+@app.get("/api/sandbox/dhcp")
+def sandbox_dhcp_view(x_workspace: str | None = Header(default=None)):
+    w = ws(x_workspace)
+    with w.lock:
+        return _sb(w).dhcp_view()
+
+
+@app.post("/api/sandbox/dhcp/probe")
+def sandbox_dhcp_probe(body: dict, x_workspace: str | None = Header(default=None)):
+    from .engine.sandbox import SandboxError
+    from fastapi.responses import JSONResponse
+    w = ws(x_workspace)
+    with w.lock:
+        try:
+            return _sb(w).probe(body["host"])
+        except SandboxError as exc:
+            return JSONResponse(status_code=400, content={"detail": str(exc), "code": exc.code, "params": exc.params})
+
+
+@app.post("/api/sandbox/power_cycle")
+def sandbox_power_cycle(body: dict, x_workspace: str | None = Header(default=None)):
+    from .engine.sandbox import SandboxError
+    from fastapi.responses import JSONResponse
+    w = ws(x_workspace)
+    with w.lock:
+        sb = _sb(w)
+        try:
+            timeline = sb.power_cycle(body.get("devices") or None)
+        except SandboxError as exc:
+            return JSONResponse(status_code=400, content={"detail": str(exc), "code": exc.code, "params": exc.params})
+        return {"timeline": timeline, "dhcp": sb.dhcp_view(), "topology": w.topology()}
 
 
 @app.post("/api/sandbox/ip")
@@ -762,10 +796,12 @@ def sandbox_report(x_workspace: str | None = Header(default=None)):
 def dhcp_renew(body: dict, x_workspace: str | None = Header(default=None)):
     w = ws(x_workspace)
     with w.lock:
+        host = w.net.devices.get(body.get("host", ""))
         lease = w.net.dhcp_request(body.get("host", ""))
         sec = [e for d in w.net.devices.values() if hasattr(d, "security_log") for e in d.security_log]
-        return {"lease": lease, "security_log": sec,
-                "capture": [e.to_dict() if hasattr(e, "to_dict") else str(e) for e in w.net.last_capture][:50]}
+        return {"lease": lease, "source": getattr(host, "addr_source", None),
+                "ip": host.primary.ip if host is not None and hasattr(host, "primary") else None,
+                "offers": (w.net.dhcp_log[-1]["offers"] if w.net.dhcp_log else []), "security_log": sec}
 
 
 @app.post("/api/assistant")

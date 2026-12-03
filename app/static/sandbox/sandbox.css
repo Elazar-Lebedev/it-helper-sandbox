@@ -38,3 +38,29 @@ h4{margin:0 0 8px;font-size:11px;text-transform:uppercase;letter-spacing:.08em;c
 .node text,.tip{paint-order:stroke;stroke:#0b121a;stroke-width:3px}
 .btn{background:#10283a;border:1px solid var(--line);color:var(--tx);padding:4px 10px;border-radius:6px;cursor:pointer;margin:6px 6px 0 0}.btn.danger{border-color:#7a2a35;color:#ffb3bb}
 #insp input{width:64px;background:#06101a;border:1px solid var(--line);color:var(--tx);border-radius:4px;padding:3px}#insp select{max-width:110px;padding:3px}
+/* ---- touch + responsive ---- */
+#plan{touch-action:none;user-select:none;-webkit-user-select:none}.pal-i{touch-action:none}
+#touchbar{position:absolute;left:50%;bottom:44px;transform:translateX(-50%);display:flex;gap:8px;z-index:25}
+#touchbar[hidden]{display:none}#touchbar button{background:#10283a;border:1px solid var(--ac);color:var(--tx);border-radius:18px;padding:9px 16px;font-size:14px}
+#lang{padding:5px 6px}
+@media (max-width:900px){
+  body{height:auto;min-height:100vh}
+  header{flex-wrap:wrap;gap:8px;padding:8px 10px}
+  .mode{order:3;width:100%;overflow-x:auto}.mode button{padding:9px 12px;flex:1}
+  .scn{margin-left:auto}.scn select#scn{max-width:150px}
+  main{flex-direction:column}
+  #palette{width:100%;border-right:0;border-bottom:1px solid var(--line);padding:6px 8px;display:flex;gap:6px;align-items:center;overflow-x:auto}
+  #palette h4,#legend{display:none}#pal{display:flex;gap:6px}.pal-i{flex-direction:column;gap:2px;font-size:11px;padding:6px 10px;min-width:74px;text-align:center;border:1px solid var(--line)}
+  #stage{height:58vh;min-height:360px;flex:none}
+  #side{width:100%;border-left:0;border-top:1px solid var(--line);flex-direction:column}
+  .card.grow{min-height:220px}
+  #hint{font-size:11px;max-width:92%;right:8px}
+  #menu{position:fixed!important;left:8px!important;right:8px!important;bottom:8px!important;top:auto!important;min-width:0;max-height:55vh;overflow:auto;z-index:60}
+  #menu .pr{padding:12px 10px;font-size:15px}
+  .dlg{width:calc(100vw - 24px)}.ct{padding:14px 12px}
+  #cableBadge{order:2}
+}
+.row{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}.kv{font-size:12.5px;padding:2px 0;color:var(--tx)}.kv b{color:#9fd3ff;font-weight:500;margin-right:4px}.kv.amb{color:#ffd98a}.kv.tl{font-size:11.5px;color:var(--mu)}.kv.tl b{color:#b6c6d8}
+#dhcp{max-height:34vh;overflow:auto}
+#zoombar{position:absolute;right:12px;top:12px;display:flex;flex-direction:column;gap:6px;z-index:15}
+#zoombar button{width:40px;height:40px;border-radius:10px;border:1px solid var(--line);background:#10283aee;color:var(--tx);font-size:20px;cursor:pointer}

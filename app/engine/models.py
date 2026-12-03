@@ -188,6 +188,8 @@ class Host(Device):
         self.pending: Dict[str, list] = {}
         self.dhcp_enabled: bool = False  # eth0 set to learn its address via DHCP
         self.dhcp_lease: Optional[dict] = None  # last lease granted to this host
+        self.addr_source: str = "static"  # static | dhcp | apipa | none (how eth0 got its address)
+        self.boot_s: float = 25.0  # seconds from power-on until the NIC asks for an address
 
     @property
     def primary(self) -> Interface:
@@ -196,6 +198,7 @@ class Host(Device):
 
 class Switch(Device):
     kind = "switch"
+    boot_s = 45.0
 
     def __init__(self, name: str, ports: int = 4):
         super().__init__(name)
@@ -227,8 +230,39 @@ class Switch(Device):
         return (self.bridge_priority, min(macs) if macs else "FFFF.FFFF.FFFF")
 
 
+class HomeRouter(Switch):
+    """Consumer / home router (TP-Link style): a small L2 switch (LAN1-4) with a built-in
+    router, NAT and a DHCP server that is ON by default. Its LAN ports are bridged, so its
+    DHCP server answers every device that can reach it at layer 2. WAN is a separate port."""
+
+    kind = "homerouter"
+    boot_s = 30.0
+    dhcp_think_ms = 3.0
+
+    def __init__(self, name: str):
+        super().__init__(name, 0)
+        for i in range(1, 5):
+            self.add_interface(f"LAN{i}").enabled = True
+        wan = self.add_interface("WAN")
+        wan.enabled = True
+        wan.vlan = 999  # isolated from the LAN bridge
+        self.lan_mac = generate_mac()
+        self.lan_ip = "192.168.0.1"
+        self.lan_prefix = 24
+        self.dhcp_enabled = True  # factory default
+        self.pool_start, self.pool_end = 100, 199
+        self.dhcp_leases: List[dict] = []
+
+    def to_dict(self) -> dict:
+        d = super().to_dict()
+        d.update(lan_ip=self.lan_ip, dhcp_enabled=self.dhcp_enabled)
+        return d
+
+
 class Router(Device):
     kind = "router"
+    boot_s = 70.0  # seconds to boot after a power cycle
+    dhcp_think_ms = 10.0  # typical time to answer a DHCP Discover
 
     def __init__(self, name: str, ports: int = 2):
         super().__init__(name)

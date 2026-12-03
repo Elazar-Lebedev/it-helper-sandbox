@@ -6,12 +6,13 @@ from .models import (
     Link,
     Router,
     Switch,
+    HomeRouter,
     WirelessClient,
     WirelessLANController,
 )
 from .simulator import Network
 
 __all__ = [
-    "Network", "Device", "Host", "Switch", "Router", "Interface", "Link",
+    "Network", "Device", "Host", "Switch", "HomeRouter", "Router", "Interface", "Link",
     "AccessPoint", "WirelessClient", "WirelessLANController",
 ]

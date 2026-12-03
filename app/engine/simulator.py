@@ -12,6 +12,7 @@ from __future__ import annotations
 import copy
 import heapq
 import ipaddress
+import random
 from collections import defaultdict, deque
 from typing import Dict, List, Optional, Tuple
 
@@ -28,6 +29,7 @@ from .models import (
     Link,
     Router,
     Switch,
+    HomeRouter,
     WirelessClient,
     WirelessLANController,
 )
@@ -62,6 +64,10 @@ class Network:
         self.devices: Dict[str, Device] = {}
         self.links: List[Link] = []
         self.last_capture: List[CaptureEntry] = []  # frames from the most recent run (for pcap export)
+        self.rng = random.Random(7)  # DHCP answer jitter etc.; reseed for reproducible runs
+        self.offline: set = set()  # devices that are powered off / still booting
+        self.clock: float = 0.0  # simulated seconds (power cycles)
+        self.dhcp_log: List[dict] = []  # every DHCP exchange: offers seen, winner, result
 
     # ------------------------------------------------------------------ build
     def add_host(self, name: str) -> Host:
@@ -69,6 +75,9 @@ class Network:
 
     def add_switch(self, name: str, ports: int = 4) -> Switch:
         return self._add(Switch(name, ports))
+
+    def add_homerouter(self, name: str) -> HomeRouter:
+        return self._add(HomeRouter(name))
 
     def add_router(self, name: str, ports: int = 2) -> Router:
         return self._add(Router(name, ports))
@@ -246,7 +255,7 @@ class Network:
         while queue and events < MAX_EVENTS:
             events += 1
             device, iface, frame = queue.popleft()
-            if not iface.is_up:
+            if device.name in self.offline or not iface.is_up:
                 continue
             if isinstance(device, Switch):
                 self._switch_process(device, iface, frame, capture, queue, ctx)
@@ -263,7 +272,7 @@ class Network:
         queue: deque,
         ctx: dict,
     ) -> None:
-        if not out_iface.is_up:
+        if not out_iface.is_up or out_iface.device.name in self.offline:
             return
         peer = out_iface.peer()
         if peer is None or not peer.is_up:
@@ -323,6 +332,8 @@ class Network:
             return
         ingress = self._bundle_rep(sw, iface)
         sw.mac_table[(vlan, frame.src_mac)] = ingress.name
+        if isinstance(sw, HomeRouter) and iface.name.startswith("LAN"):
+            self._homerouter_rx(sw, iface, frame, capture, queue, ctx)  # built-in router/DHCP (frame still bridges on)
 
         def carries(port: Interface) -> bool:
             if port is iface or not port.forwarding:
@@ -1015,40 +1026,94 @@ class Network:
             self._transmit(out_iface, frame, capture, queue, ctx)
 
     # ------------------------------------------------------------------- DHCP
+    def dhcp_discover(self, host_name: str) -> Optional[dict]:
+        """Broadcast a DHCP Discover from a host and collect every Offer that reaches it
+        (read-only: the host's address is not changed). Servers on the same L2 segment all
+        answer, which is exactly how a stray consumer router steals clients."""
+        host = self.devices.get(host_name)
+        if not isinstance(host, Host) or not host.primary.is_up or host_name in self.offline:
+            return None
+        self.compute_spanning_tree()
+        ctx = {"step": [0], "dhcp_lease": None, "dhcp_phase": "discover", "offers": []}
+        capture: List[CaptureEntry] = []
+        queue: deque = deque()
+        out = host.primary
+        discover = DhcpMessage(DHCP_DISCOVER, client_mac=out.mac)
+        ip = IpPacket("0.0.0.0", "255.255.255.255", PROTO_UDP, discover, src_port=68, dst_port=67)
+        self._transmit(out, Frame(out.mac, BROADCAST_MAC, ip, ETHERTYPE_IPV4), capture, queue, ctx)
+        self._run(queue, capture, ctx)
+        self.last_capture = capture
+        return {"offers": sorted(ctx["offers"], key=lambda o: o["delay_ms"]), "capture": capture, "ctx": ctx}
+
     def dhcp_request(self, host_name: str) -> Optional[dict]:
-        """Run a full DORA exchange for a host and return the granted lease."""
+        """Full DORA for a host. The client takes the Offer that arrives first (lowest
+        answer time), requests it from that server only, and falls back to APIPA
+        (169.254.x.x) when nobody answers."""
         host = self.devices.get(host_name)
         if not isinstance(host, Host):
             return None
         out = host.primary
         if not out.is_up:
             return None
-        self.compute_spanning_tree()
-        ctx = {"step": [0], "dhcp_lease": None}
-        capture: List[CaptureEntry] = []
+        found = self.dhcp_discover(host_name)
+        record = {"t": round(self.clock, 1), "host": host_name, "mac": out.mac,
+                  "offers": found["offers"], "chosen": None, "result": "none"}
+        self.dhcp_log.append(record)
+        if not found["offers"]:
+            self._apipa(host)
+            record["result"] = "apipa"
+            record["ip"] = out.ip
+            return None
+        win = found["offers"][0]
+        record["chosen"] = win["server_name"]
+        ctx = {"step": [0], "dhcp_lease": None, "dhcp_phase": "request", "dhcp_chosen": win["server_ip"]}
+        capture: List[CaptureEntry] = list(found["capture"])
         queue: deque = deque()
-        discover = DhcpMessage(DHCP_DISCOVER, client_mac=out.mac)
-        ip = IpPacket("0.0.0.0", "255.255.255.255", PROTO_UDP, discover, src_port=68, dst_port=67)
-        frame = Frame(out.mac, BROADCAST_MAC, ip, ETHERTYPE_IPV4)
-        self._transmit(out, frame, capture, queue, ctx)
+        req = DhcpMessage(DHCP_REQUEST, client_mac=out.mac, your_ip=win["your_ip"], server_ip=win["server_ip"],
+                          gateway=win["gateway"], dns=win["dns"], prefix=win["prefix"])
+        ip = IpPacket("0.0.0.0", "255.255.255.255", PROTO_UDP, req, src_port=68, dst_port=67)
+        self._transmit(out, Frame(out.mac, BROADCAST_MAC, ip, ETHERTYPE_IPV4), capture, queue, ctx)
         self._run(queue, capture, ctx)
         self.last_capture = capture
-        return ctx.get("dhcp_lease")
+        lease = ctx.get("dhcp_lease")
+        if lease is None:
+            self._apipa(host)
+            record["result"] = "apipa"
+            record["ip"] = out.ip
+            return None
+        lease.update(server=win["server_name"], server_ip=win["server_ip"], source="dhcp")
+        host.addr_source = "dhcp"
+        record["result"] = "lease"
+        record["ip"] = lease["ip"]
+        return lease
+
+    def _apipa(self, host: Host) -> None:
+        """No DHCP answer: the OS self-assigns a link-local 169.254.x.y/16 and loses its gateway."""
+        n = int(host.primary.mac.replace(".", ""), 16)
+        host.primary.set_ip(f"169.254.{1 + (n // 254) % 254}.{1 + n % 254}", "16")
+        host.gateway = None
+        host.dhcp_lease = None
+        host.addr_source = "apipa"
+
+    def _server_think(self, name: str) -> float:
+        d = self.devices.get(name)
+        return float(getattr(d, "dhcp_think_ms", 10.0)) + self.rng.uniform(0.0, 12.0)
 
     def _host_dhcp(self, host: Host, iface: Interface, msg: DhcpMessage, capture, queue, ctx):
         if msg.client_mac != iface.mac:
             return
         if msg.msg_type == DHCP_OFFER:
-            request = DhcpMessage(
-                DHCP_REQUEST, client_mac=iface.mac, your_ip=msg.your_ip,
-                server_ip=msg.server_ip, gateway=msg.gateway, dns=msg.dns, prefix=msg.prefix,
-            )
-            ip = IpPacket("0.0.0.0", "255.255.255.255", PROTO_UDP, request, src_port=68, dst_port=67)
-            self._transmit(iface, Frame(iface.mac, BROADCAST_MAC, ip, ETHERTYPE_IPV4), capture, queue, ctx)
+            if ctx.get("dhcp_phase") == "discover":
+                ctx["offers"].append({
+                    "server_name": msg.server_name, "server_ip": msg.server_ip, "your_ip": msg.your_ip,
+                    "gateway": msg.gateway, "dns": msg.dns, "prefix": msg.prefix,
+                    "delay_ms": round(self._server_think(msg.server_name), 1)})
         elif msg.msg_type == DHCP_ACK:
+            chosen = ctx.get("dhcp_chosen")
+            if chosen is not None and msg.server_ip != chosen:
+                return  # only the server we asked may confirm
             iface.set_ip(msg.your_ip, str(msg.prefix))
-            if msg.gateway:
-                host.gateway = msg.gateway
+            host.gateway = msg.gateway if msg.gateway else None
             lease = {"ip": msg.your_ip, "prefix": msg.prefix, "gateway": msg.gateway, "dns": msg.dns}
             host.dhcp_lease = lease
             ctx["dhcp_lease"] = lease
@@ -1056,6 +1121,8 @@ class Network:
     def _router_dhcp(self, rt: Router, iface: Interface, msg: DhcpMessage, capture, queue, ctx):
         if msg.msg_type not in (DHCP_DISCOVER, DHCP_REQUEST):
             return
+        if msg.msg_type == DHCP_REQUEST and msg.server_ip not in ("0.0.0.0", iface.ip):
+            return  # the client chose another server
         pool = self._find_pool(rt, iface)
         if pool is None:
             return
@@ -1065,11 +1132,96 @@ class Network:
         reply_type = DHCP_OFFER if msg.msg_type == DHCP_DISCOVER else DHCP_ACK
         reply = DhcpMessage(
             reply_type, client_mac=msg.client_mac, your_ip=offered, server_ip=iface.ip or "0.0.0.0",
-            gateway=pool.gateway, dns=pool.dns, prefix=pool.prefix,
+            gateway=pool.gateway, dns=pool.dns, prefix=pool.prefix, server_name=rt.name,
         )
         ip = IpPacket(iface.ip or "0.0.0.0", offered, PROTO_UDP, reply, src_port=67, dst_port=68)
         # unicast back to the client (the switch already learned its MAC from the broadcast)
         self._transmit(iface, Frame(iface.mac, msg.client_mac, ip, ETHERTYPE_IPV4), capture, queue, ctx)
+
+    # ------------------------------------------------- consumer router (bridge + DHCP)
+    def _homerouter_rx(self, hr: HomeRouter, iface: Interface, frame: Frame, capture, queue, ctx):
+        """The router half of a home router: answers ARP/ping for its LAN address and runs its
+        DHCP server (on by default). The frame is still bridged to the other LAN ports."""
+        if frame.ethertype == ETHERTYPE_ARP:
+            arp = frame.payload
+            if arp.operation == ARP_REQUEST and arp.target_ip == hr.lan_ip:
+                reply = ArpPacket(ARP_REPLY, hr.lan_mac, hr.lan_ip, arp.sender_ip, arp.sender_mac)
+                self._transmit(iface, Frame(hr.lan_mac, arp.sender_mac, reply, ETHERTYPE_ARP), capture, queue, ctx)
+            return
+        if frame.ethertype != ETHERTYPE_IPV4:
+            return
+        ip = frame.payload
+        msg = ip.payload
+        if isinstance(msg, DhcpMessage):
+            if not hr.dhcp_enabled or msg.msg_type not in (DHCP_DISCOVER, DHCP_REQUEST):
+                return
+            if msg.msg_type == DHCP_REQUEST and msg.server_ip not in ("0.0.0.0", hr.lan_ip):
+                return
+            net = ipaddress.ip_network(f"{hr.lan_ip}/{hr.lan_prefix}", strict=False)
+            base = int(net.network_address)
+            mine = next((l["ip"] for l in hr.dhcp_leases if l["mac"] == msg.client_mac), None)
+            if mine is None:
+                used = {l["ip"] for l in hr.dhcp_leases}
+                for n in range(hr.pool_start, hr.pool_end + 1):
+                    cand = str(ipaddress.ip_address(base + n))
+                    if cand not in used and cand != hr.lan_ip:
+                        mine = cand
+                        break
+            if mine is None:
+                return  # pool exhausted
+            if msg.msg_type == DHCP_REQUEST and not any(l["mac"] == msg.client_mac for l in hr.dhcp_leases):
+                hr.dhcp_leases.append({"ip": mine, "mac": msg.client_mac})
+            rtype = DHCP_OFFER if msg.msg_type == DHCP_DISCOVER else DHCP_ACK
+            reply = DhcpMessage(rtype, client_mac=msg.client_mac, your_ip=mine, server_ip=hr.lan_ip,
+                                gateway=hr.lan_ip, dns=hr.lan_ip, prefix=hr.lan_prefix, server_name=hr.name)
+            pkt = IpPacket(hr.lan_ip, mine, PROTO_UDP, reply, src_port=67, dst_port=68)
+            self._transmit(iface, Frame(hr.lan_mac, msg.client_mac, pkt, ETHERTYPE_IPV4), capture, queue, ctx)
+        elif frame.dst_mac == hr.lan_mac and ip.dst_ip == hr.lan_ip and getattr(msg, "icmp_type", None) == ICMP_ECHO_REQUEST:
+            rep = IpPacket(hr.lan_ip, ip.src_ip, PROTO_ICMP, IcmpMessage(ICMP_ECHO_REPLY, msg.identifier, msg.sequence))
+            self._transmit(iface, Frame(hr.lan_mac, frame.src_mac, rep, ETHERTYPE_IPV4), capture, queue, ctx)
+
+    # ------------------------------------------------------------- power cycle
+    def power_cycle(self, names: Optional[List[str]] = None, retries=(0, 16, 48, 112, 300)) -> List[dict]:
+        """Simulate a power cut / reboot. Every listed device loses its volatile state and
+        boots in its own time (+-20% random). DHCP clients ask for an address when their NIC
+        comes up and retry later; only servers that have finished booting can answer.
+        Returns the timeline of every DHCP attempt (also in ``dhcp_log``)."""
+        names = list(names) if names else list(self.devices)
+        ready: Dict[str, float] = {}
+        for n in self.devices:
+            d = self.devices[n]
+            if n in names:
+                ready[n] = round(float(getattr(d, "boot_s", 30.0)) * self.rng.uniform(0.8, 1.25), 1)
+                if isinstance(d, Host) and d.dhcp_enabled:
+                    d.primary.ip = d.primary.prefix = None
+                    d.gateway = None
+                    d.dhcp_lease = None
+                    d.addr_source = "none"
+                if hasattr(d, "dhcp_leases"):
+                    d.dhcp_leases.clear()
+                if isinstance(d, Switch):
+                    d.mac_table.clear()
+            else:
+                ready[n] = 0.0
+        attempts = sorted(
+            (ready[n] + off, n, i + 1)
+            for n in names for i, off in enumerate(retries)
+            if isinstance(self.devices[n], Host) and self.devices[n].dhcp_enabled
+        )
+        timeline: List[dict] = []
+        for t, n, attempt in attempts:
+            h = self.devices[n]
+            if h.addr_source == "dhcp":
+                continue
+            self.offline = {d for d in self.devices if ready[d] > t}
+            self.clock = t
+            self.dhcp_request(n)
+            rec = dict(self.dhcp_log[-1], attempt=attempt, boot=ready)
+            rec.pop("boot")
+            timeline.append(rec)
+        self.offline = set()
+        self.clock = 0.0
+        return timeline
 
     def _find_pool(self, rt: Router, iface: Interface):
         if iface.network is None:

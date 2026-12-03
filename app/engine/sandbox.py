@@ -23,7 +23,7 @@ CABLE_TYPES: Dict[str, dict] = {
 }
 ROUTING_FACTOR = 1.3  # a JSON cable with no drawn route: straight line x 1.3
 DEFAULT_PORTS = {"switch": 8, "router": 3}
-PREFIX = {"host": "PC", "switch": "SW", "router": "R", "ap": "AP", "wifi-client": "WIFI"}
+PREFIX = {"host": "PC", "switch": "SW", "router": "R", "homerouter": "HOME", "ap": "AP", "wifi-client": "WIFI"}
 
 
 def polyline_length(points: List[Tuple[float, float]]) -> float:
@@ -40,7 +40,11 @@ def _cross(a, b, c, d) -> bool:
 
 
 class SandboxError(ValueError):
-    pass
+    """User-facing error. ``code`` + ``params`` let a UI translate it; ``str()`` is English."""
+
+    def __init__(self, message: str, code: str = "error", **params):
+        super().__init__(message)
+        self.code, self.params = code, params
 
 
 class Sandbox:
@@ -62,13 +66,17 @@ class Sandbox:
         name, kind = d.get("name") or self.next_name(d["kind"]), d["kind"]
         x, y = float(d.get("x", 0)), float(d.get("y", 0))
         if name in self.net.devices:
-            raise SandboxError(f"device {name} already exists")
+            raise SandboxError(f"device {name} already exists", "device_exists", device=name)
         if kind == "host":
             dev = self.net.add_host(name)
         elif kind == "switch":
             dev = self.net.add_switch(name, d.get("ports", DEFAULT_PORTS["switch"]))
         elif kind == "router":
             dev = self.net.add_router(name, d.get("ports", DEFAULT_PORTS["router"]))
+        elif kind == "homerouter":
+            dev = self.net.add_homerouter(name)
+            dev.dhcp_enabled = bool(d.get("dhcp_enabled", True))  # consumer routers ship with DHCP ON
+            dev.lan_ip = d.get("lan_ip", dev.lan_ip)
         elif kind == "ap":
             dev = self.net.add_ap(name, x, y)
             dev.band = d.get("band", "2.4")
@@ -82,7 +90,7 @@ class Sandbox:
             for ssid, psk in d.get("profiles", {}).items():
                 dev.profiles[ssid] = psk
         else:
-            raise SandboxError(f"unknown kind {kind}")
+            raise SandboxError(f"unknown kind {kind}", "unknown_kind", kind=kind)
         self.pos[name] = {"x": x, "y": y}
         # SFP (fibre) ports: last two on a switch, last one on a router, unless overridden
         names = list(dev.interfaces)
@@ -94,7 +102,11 @@ class Sandbox:
             dev.fiber_ports = set(names[-1:]) if len(names) > 2 else set()
         else:
             dev.fiber_ports = set()
+        if "boot_s" in d:
+            dev.boot_s = float(d["boot_s"])
         if kind == "host":
+            dev.dhcp_enabled = bool(d.get("dhcp", not d.get("ip")))
+            dev.addr_source = "none" if dev.dhcp_enabled else "static"
             dev.primary.enabled = True
             if d.get("ip"):
                 dev.primary.set_ip(d["ip"], str(d.get("prefix", 24)))
@@ -124,7 +136,7 @@ class Sandbox:
 
     def move(self, name: str, x: float, y: float):
         if name not in self.pos:
-            raise SandboxError("no such device")
+            raise SandboxError("no such device", "no_device")
         self.pos[name] = {"x": x, "y": y}
         dev = self.net.devices[name]
         if hasattr(dev, "x"):
@@ -134,17 +146,17 @@ class Sandbox:
         dev = self.net.devices.get(name)
         i = dev.get_interface(iface) if dev else None
         if i is None:
-            raise SandboxError("no such interface")
+            raise SandboxError("no such interface", "no_interface")
         try:
             i.set_ip(ip, str(prefix))
         except Exception as exc:  # bad address
-            raise SandboxError(f"bad address: {exc}")
+            raise SandboxError(f"bad address: {exc}", "bad_address")
         if gateway and dev.kind == "host":
             dev.gateway = gateway
 
     def remove_device(self, name: str):
         if name not in self.net.devices:
-            raise SandboxError("no such device")
+            raise SandboxError("no such device", "no_device")
         for c in [c for c in self.cables if name in (c["a"], c["b"])]:
             self.remove_cable(c["a"], c["a_if"])
         del self.net.devices[name]
@@ -158,11 +170,13 @@ class Sandbox:
     def ports(self, name: str) -> List[dict]:
         dev = self.net.devices.get(name)
         if dev is None:
-            raise SandboxError("no such device")
+            raise SandboxError("no such device", "no_device")
         out = []
         for iname, i in dev.interfaces.items():
             if dev.kind == "wifi-client":
                 continue  # radio, not a cable port
+            if dev.kind == "homerouter" and iname == "WAN":
+                pass
             peer = None
             if i.link:
                 o = i.link.other_end(i)
@@ -175,21 +189,23 @@ class Sandbox:
     def add_cable(self, a, a_if, b, b_if, ctype="cat6", route=None, length_m=None):
         info = CABLE_TYPES.get(ctype)
         if info is None:
-            raise SandboxError(f"unknown cable type {ctype}")
+            raise SandboxError(f"unknown cable type {ctype}", "unknown_cable", type=ctype)
         if a == b:
-            raise SandboxError("cannot connect a device to itself")
+            raise SandboxError("cannot connect a device to itself", "self_connect")
         for d, i in ((a, a_if), (b, b_if)):
             dev = self.net.devices.get(d)
             if dev is None:
-                raise SandboxError(f"unknown device {d}")
+                raise SandboxError(f"unknown device {d}", "no_device", device=d)
             ifc = dev.get_interface(i)
             if ifc is None or dev.kind == "wifi-client":
-                raise SandboxError(f"{d} has no cable port {i}")
+                raise SandboxError(f"{d} has no cable port {i}", "no_port", device=d, port=i)
             if ifc.link:
-                raise SandboxError(f"{d} {ifc.name} is already in use")
+                raise SandboxError(f"{d} {ifc.name} is already in use", "port_in_use", device=d, port=ifc.name)
             if self.port_medium(dev, ifc.name) != info["medium"]:
                 raise SandboxError(f"{d} {ifc.name} is a {self.port_medium(dev, ifc.name)} port; "
-                                   f"{info['label']} needs a {info['medium']} port")
+                                   f"{info['label']} needs a {info['medium']} port", "wrong_medium",
+                                   device=d, port=ifc.name, port_medium=self.port_medium(dev, ifc.name),
+                                   cable=ctype, cable_medium=info["medium"])
         a_if = self.net.devices[a].get_interface(a_if).name
         b_if = self.net.devices[b].get_interface(b_if).name
         link = self.net.connect(a, a_if, b, b_if)
@@ -211,7 +227,7 @@ class Sandbox:
                 self.net.links = [x for x in self.net.links if x is not l]
                 self.cables.remove(c)
                 return
-        raise SandboxError("no cable on that port")
+        raise SandboxError("no cable on that port", "no_cable")
 
     def cable_points(self, c) -> List[Tuple[float, float]]:
         pa, pb = self.pos[c["a"]], self.pos[c["b"]]
@@ -223,6 +239,64 @@ class Sandbox:
             if _cross((a["x"], a["y"]), (b["x"], b["y"]), (w["x1"], w["y1"]), (w["x2"], w["y2"])):
                 total += float(w.get("loss_db", 6))
         return total
+
+    # --------------------------------------------------------------- DHCP
+    def dhcp_servers(self) -> List[dict]:
+        out = []
+        for d in self.net.devices.values():
+            if d.kind == "homerouter" and d.dhcp_enabled:
+                out.append({"device": d.name, "kind": d.kind, "ip": d.lan_ip,
+                            "subnet": f"{d.lan_ip}/{d.lan_prefix}", "consumer": True})
+            elif d.kind == "router" and getattr(d, "dhcp_pools", None):
+                for i in d.interfaces.values():
+                    if i.ip and self.net._find_pool(d, i):
+                        out.append({"device": d.name, "kind": d.kind, "ip": i.ip,
+                                    "subnet": f"{i.network}", "consumer": False})
+        return out
+
+    def dhcp_view(self) -> dict:
+        """Everything an admin needs to answer 'who is handing out addresses?'."""
+        clients = []
+        for d in self.net.devices.values():
+            if d.kind != "host":
+                continue
+            lease = d.dhcp_lease or {}
+            clients.append({"host": d.name, "ip": d.primary.ip, "prefix": d.primary.prefix,
+                            "source": d.addr_source, "server": lease.get("server"),
+                            "server_ip": lease.get("server_ip"), "gateway": d.gateway})
+        servers = self.dhcp_servers()
+        for sv in servers:
+            sv["clients"] = sum(1 for c in clients if c["server"] == sv["device"])
+        answering = sorted({o["server_name"] for r in self.net.dhcp_log for o in r["offers"]})
+        alerts = []
+        subnets = {c["ip"].rsplit(".", 1)[0] for c in clients if c["source"] == "dhcp" and c["ip"]}
+        if len(answering) > 1:
+            alerts.append({"code": "multi_server", "servers": answering})
+        if len(subnets) > 1:
+            alerts.append({"code": "mixed_subnets", "subnets": sorted(subnets)})
+        apipa = [c["host"] for c in clients if c["source"] == "apipa"]
+        if apipa:
+            alerts.append({"code": "apipa", "hosts": apipa})
+        for sv in servers:
+            if sv["consumer"]:
+                alerts.append({"code": "consumer_router", "device": sv["device"]})
+                if sv["clients"]:
+                    alerts.append({"code": "clients_on_consumer", "device": sv["device"],
+                                   "hosts": [c["host"] for c in clients if c["server"] == sv["device"]]})
+        return {"clients": clients, "servers": servers, "alerts": alerts, "log": self.net.dhcp_log[-60:]}
+
+    def probe(self, host: str) -> dict:
+        """Who answers a DHCP Discover from this host? (does not change the host)"""
+        r = self.net.dhcp_discover(host)
+        if r is None:
+            raise SandboxError("host is not connected", "probe_failed")
+        return {"host": host, "offers": r["offers"]}
+
+    def power_cycle(self, names=None):
+        for n in names or []:
+            if n not in self.net.devices:
+                raise SandboxError("no such device", "no_device", device=n)
+        return self.net.power_cycle(names)
 
     # ------------------------------------------------------------- report
     def refresh(self) -> dict:
@@ -240,6 +314,7 @@ class Sandbox:
             e = {k: v for k, v in c.items() if not k.startswith("_") and k != "fixed_length"}
             e.update(length_m=length, ok=ok, points=[{"x": x, "y": y} for x, y in pts])
             if not ok:
+                e["reason_code"] = "too_long"
                 e["reason"] = (f"{CABLE_TYPES[c['type']]['label']} run of {length} m exceeds the "
                                f"{c['max_m']} m limit; link is down")
             cables.append(e)
