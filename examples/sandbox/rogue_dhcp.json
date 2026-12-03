@@ -1,0 +1,149 @@
+{
+ "name": "Office + rogue DHCP server (snooping off)",
+ "floorplan": {
+  "width_m": 100,
+  "height_m": 30,
+  "walls": [
+   {
+    "x1": 30,
+    "y1": 0,
+    "x2": 30,
+    "y2": 20,
+    "loss_db": 12
+   }
+  ]
+ },
+ "devices": [
+  {
+   "name": "SW1",
+   "kind": "switch",
+   "ports": 8,
+   "x": 10,
+   "y": 10,
+   "dhcp_snooping": false
+  },
+  {
+   "name": "R1",
+   "kind": "router",
+   "x": 5,
+   "y": 5,
+   "interfaces": {
+    "GigabitEthernet0/2": {
+     "ip": "10.0.0.254",
+     "prefix": 24
+    }
+   },
+   "dhcp_pools": {
+    "LAN": {
+     "network": "10.0.0.0",
+     "prefix": 24,
+     "gateway": "10.0.0.254",
+     "dns": "10.0.0.53"
+    }
+   }
+  },
+  {
+   "name": "PC1",
+   "kind": "host",
+   "x": 12,
+   "y": 14
+  },
+  {
+   "name": "PC2",
+   "kind": "host",
+   "x": 15,
+   "y": 22
+  },
+  {
+   "name": "FAR-PC",
+   "kind": "host",
+   "x": 95,
+   "y": 5
+  },
+  {
+   "name": "AP1",
+   "kind": "ap",
+   "x": 25,
+   "y": 10,
+   "band": "2.4"
+  },
+  {
+   "name": "LAPTOP-LOBBY",
+   "kind": "wifi-client",
+   "x": 28,
+   "y": 12,
+   "profiles": {}
+  },
+  {
+   "name": "LAPTOP-BEHIND-WALL",
+   "kind": "wifi-client",
+   "x": 52,
+   "y": 12,
+   "profiles": {}
+  },
+  {
+   "name": "ROGUE-R",
+   "kind": "router",
+   "x": 20,
+   "y": 25,
+   "interfaces": {
+    "GigabitEthernet0/0": {
+     "ip": "10.0.0.66",
+     "prefix": 24
+    }
+   },
+   "dhcp_pools": {
+    "LAN": {
+     "network": "10.0.0.0",
+     "prefix": 24,
+     "gateway": "10.0.0.66",
+     "dns": "6.6.6.6"
+    }
+   }
+  }
+ ],
+ "cables": [
+  {
+   "a": "R1",
+   "a_if": "GigabitEthernet0/2",
+   "b": "SW1",
+   "b_if": "FastEthernet0/7",
+   "type": "fiber_mm"
+  },
+  {
+   "a": "PC1",
+   "a_if": "eth0",
+   "b": "SW1",
+   "b_if": "FastEthernet0/1",
+   "type": "cat6"
+  },
+  {
+   "a": "PC2",
+   "a_if": "eth0",
+   "b": "SW1",
+   "b_if": "FastEthernet0/2",
+   "type": "cat6"
+  },
+  {
+   "a": "FAR-PC",
+   "a_if": "eth0",
+   "b": "SW1",
+   "b_if": "FastEthernet0/3",
+   "type": "cat6"
+  },
+  {
+   "a": "AP1",
+   "a_if": "GigabitEthernet0/0",
+   "b": "SW1",
+   "b_if": "FastEthernet0/4",
+   "type": "cat6"
+  },
+  {
+   "a": "ROGUE-R",
+   "a_if": "GigabitEthernet0/0",
+   "b": "SW1",
+   "b_if": "FastEthernet0/5",
+   "type": "cat6"
+  }
+ ]
+}

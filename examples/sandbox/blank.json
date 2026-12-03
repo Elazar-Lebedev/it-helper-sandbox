@@ -1,0 +1,10 @@
+{
+ "name": "Blank floor plan (build your own)",
+ "floorplan": {
+  "width_m": 60,
+  "height_m": 35,
+  "walls": []
+ },
+ "devices": [],
+ "cables": []
+}
