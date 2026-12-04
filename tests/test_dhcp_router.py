@@ -123,3 +123,52 @@ def test_user_scenario_through_the_http_api():
     assert bad.status_code == 400 and bad.json()["code"] == "range_outside"
     rn = c.post("/api/sandbox/rename", json={"device": "PC1", "name": "Boss-PC"}, headers=h)
     assert rn.status_code == 200 and any(d["name"] == "Boss-PC" for d in rn.json()["report"]["devices"])
+
+
+def chain_net():
+    """INET1 - R1 - SW1 - PC1, PC2 (Cat5e), the topology from the bug report."""
+    sb = Sandbox()
+    for k, n, x, y in [("internet", "INET1", 1, 1), ("router", "R1", 5, 1), ("switch", "SW1", 9, 1), ("host", "PC1", 13, 1), ("host", "PC2", 11, 5)]:
+        sb.add_device({"kind": k, "name": n, "x": x, "y": y})
+    for a, ai, b, bi in [("R1", "GigabitEthernet0/0", "INET1", "eth0"), ("R1", "GigabitEthernet0/1", "SW1", "FastEthernet0/0"),
+                         ("SW1", "FastEthernet0/1", "PC1", "eth0"), ("SW1", "FastEthernet0/2", "PC2", "eth0")]:
+        sb.add_cable(a, ai, b, bi, "cat5e")
+    for h in ("PC1", "PC2"):
+        sb.net.devices[h].dhcp_enabled = True
+    assert sb.refresh()["problems"] == []
+    return sb
+
+
+def rows(sb):
+    r = next(d for d in sb.refresh()["devices"] if d["name"] == "R1")
+    return {x["iface"]: x for x in r["dhcp_ifaces"]}
+
+
+def test_router_switch_chain_dhcp_enabled_after_pcs_failed():
+    sb = chain_net()
+    assert sb.renew("PC1") is None and sb.renew("PC2") is None            # no server yet: APIPA
+    assert ip(sb, "PC1").startswith("169.254.")
+    sb.set_ip("R1", "GigabitEthernet0/1", "192.168.50.1", 24)
+    assert rows(sb)["GigabitEthernet0/1"]["enabled"] is False              # off by default, visible in the report
+    assert sb.renew("PC1") is None                                          # still nobody answers
+    sb.set_dhcp("R1", enabled=True, iface="GigabitEthernet0/1", start="192.168.50.100", end="192.168.50.120")
+    assert rows(sb)["GigabitEthernet0/1"]["start"] == "192.168.50.100"
+    sb.power_cycle(["R1"])
+    assert sb.renew("PC1") and ip(sb, "PC1") == "192.168.50.100"
+    assert sb.renew("PC2") and ip(sb, "PC2") == "192.168.50.101"
+    assert sb.net.ping("PC1", "192.168.50.1")["received"] > 0
+
+
+def test_router_switch_chain_other_orders():
+    # IP and pool on the Internet-side port do not serve the PCs behind the switch
+    sb = chain_net()
+    sb.set_ip("R1", "GigabitEthernet0/0", "203.0.113.2", 24)
+    sb.set_ip("R1", "GigabitEthernet0/1", "192.168.50.1", 24)
+    sb.set_dhcp("R1", enabled=True, iface="GigabitEthernet0/0", start="203.0.113.100", end="203.0.113.110")
+    assert sb.renew("PC1") is None
+    assert rows(sb)["GigabitEthernet0/1"]["enabled"] is False and rows(sb)["GigabitEthernet0/0"]["enabled"] is True
+    sb.set_dhcp("R1", enabled=True, iface="GigabitEthernet0/1")             # no range: whole subnet
+    assert sb.renew("PC1") and ip(sb, "PC1").startswith("192.168.50.")
+    # change the range after the fact, then renew: new range is used for new clients
+    sb.set_dhcp("R1", enabled=True, iface="GigabitEthernet0/1", start="192.168.50.200", end="192.168.50.210")
+    assert sb.renew("PC2") and ip(sb, "PC2") == "192.168.50.200"

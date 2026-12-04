@@ -363,5 +363,10 @@
  "err.range_outside": "Диапазон должен быть внутри подсети {subnet}.",
  "err.range_order": "Первый адрес позже последнего.",
  "err.no_iface_ip": "Сначала задайте интерфейсу IP-адрес.",
- "err.no_dhcp_device": "У {device} нет DHCP-сервера."
+ "err.no_dhcp_device": "У {device} нет DHCP-сервера.",
+ "dhcp.st.on": "DHCP включён",
+ "dhcp.st.off": "DHCP выключен",
+ "dhcp.st.all": "вся подсеть",
+ "dhcp.saved_off": "DHCP-сервер на этой сети выключен.",
+ "tip.dhcp.status": "Состояние DHCP на каждой сети этого маршрутизатора. У маршрутизатора DHCP выключен, пока вы его не включите."
 }

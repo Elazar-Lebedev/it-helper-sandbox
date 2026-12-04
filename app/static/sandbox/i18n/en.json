@@ -363,5 +363,10 @@
  "err.range_outside": "The range must be inside the subnet {subnet}.",
  "err.range_order": "The first address is after the last one.",
  "err.no_iface_ip": "Give the interface an IP address first.",
- "err.no_dhcp_device": "{device} has no DHCP server."
+ "err.no_dhcp_device": "{device} has no DHCP server.",
+ "dhcp.st.on": "DHCP on",
+ "dhcp.st.off": "DHCP off",
+ "dhcp.st.all": "whole subnet",
+ "dhcp.saved_off": "DHCP server turned off on this network.",
+ "tip.dhcp.status": "DHCP state of each network of this router. A router has DHCP off until you turn it on."
 }
