@@ -12,6 +12,9 @@ A small network sandbox for IT people: draw a floor plan, place PCs, switches, r
 
 ## Run
 
+Windows: see README-WINDOWS.md (double-click START-WINDOWS.bat).
+
+
     pip install -r requirements.txt
     uvicorn app.main:app --port 8000
     # open http://localhost:8000/sandbox
