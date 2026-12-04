@@ -766,6 +766,18 @@ def sandbox_export(x_workspace: str | None = Header(default=None)):
         return _sb(w).export_spec()
 
 
+@app.post("/api/sandbox/custom/check")
+def sandbox_custom_check(body: dict):
+    """Validate a custom-device definition (builder dialog); returns the normalized form."""
+    from .engine.sandbox import Sandbox, SandboxError
+    from fastapi.responses import JSONResponse
+    try:
+        return Sandbox.normalize_custom(body)
+    except (SandboxError, ValueError, TypeError) as exc:
+        code = getattr(exc, "code", "custom_ports")
+        return JSONResponse(status_code=400, content={"detail": str(exc), "code": code, "params": getattr(exc, "params", {})})
+
+
 @app.post("/api/sandbox/power")
 def sandbox_power(body: dict, x_workspace: str | None = Header(default=None)):
     """PoE: set a device's power source ('poe' or 'adapter')."""

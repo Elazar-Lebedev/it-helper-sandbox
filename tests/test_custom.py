@@ -94,3 +94,21 @@ def test_custom_survives_save_and_open_and_api():
     assert d["CSW"]["poe"]["budget_w"] == 40.0
     bad = c.post("/api/sandbox/device", json={"kind": "custom", "custom": {"label": "", "icon": "pc"}}, headers=h)
     assert bad.status_code == 400 and bad.json()["code"] == "custom_name"
+
+
+def test_custom_check_endpoint():
+    from fastapi.testclient import TestClient
+    from app.main import app
+    c = TestClient(app)
+    assert c.post("/api/sandbox/custom/check", json=SENSOR).json()["label"] == "Vibration sensor"
+    r = c.post("/api/sandbox/custom/check", json={"label": "", "icon": "pc"})
+    assert r.status_code == 400 and r.json()["code"] == "custom_name"
+
+
+def test_i18n_has_custom_error_codes():
+    import json, pathlib
+    d = pathlib.Path("app/static/sandbox/i18n")
+    en, ru = (json.loads((d / f"{x}.json").read_text()) for x in ("en", "ru"))
+    assert set(en) == set(ru)
+    for k in ["custom_name", "custom_icon", "custom_role", "custom_wifi", "custom_ports", "custom_speed", "custom_wifi_wired", "custom_ap_role", "custom_no_ports", "custom_few_ports", "custom_pd_port"]:
+        assert "err." + k in en

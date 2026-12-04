@@ -11,10 +11,10 @@
     <button data-m="dhcp" data-i18n="mode.dhcp"></button>
   </div>
   <button id="cableBadge" class="badge" hidden></button>
-  <div class="scn"><select id="lang" aria-label="Language"><option value="en">English</option><option value="ru">Русский</option></select><select id="scn"></select><button id="load" class="primary" data-i18n="load"></button></div>
+  <div class="scn"><button id="bSave" data-i18n="file.save" data-tip="tip.file.save"></button><button id="bOpen" data-i18n="file.open" data-tip="tip.file.open"></button><input type="file" id="openf" accept=".json,application/json" hidden><select id="lang" aria-label="Language"><option value="en">English</option><option value="ru">Русский</option></select><select id="scn"></select><button id="load" class="primary" data-i18n="load"></button></div>
 </header>
 <main>
-  <aside id="palette"><h4 data-i18n="pal.title"></h4><div id="pal"></div><h4 data-i18n="cables.title"></h4><div id="legend"></div></aside>
+  <aside id="palette"><h4 data-i18n="pal.title"></h4><div id="pal"></div><h4 data-i18n="custom.title"></h4><div id="cpal"></div><h4 data-i18n="cables.title"></h4><div id="legend"></div></aside>
   <section id="stage"><svg id="plan"></svg><div id="scale"></div><div id="hint"></div><div id="touchbar" hidden><button id="tbUndo" data-i18n="btn.undo_bend"></button><button id="tbCancel" data-i18n="btn.cancel_cable"></button></div><div id="zoombar"><button id="zin">+</button><button id="zout">−</button><button id="zfit">⤢</button></div><div id="menu" hidden></div><div id="toast" hidden></div></section>
   <aside id="side">
     <div class="card"><h4 data-i18n="panel.selected"></h4><div id="insp" class="muted"></div></div>
@@ -26,4 +26,5 @@
   </aside>
 </main>
 <div id="modal" hidden><div class="dlg"><h3 data-i18n="modal.title"></h3><p class="muted" data-i18n="modal.desc"></p><div id="ctypes"></div><button id="mcancel" data-i18n="cancel"></button></div></div>
+<div id="cmodal" hidden><div class="dlg"><h3 data-i18n="custom.dlg"></h3><p class="muted" data-i18n="custom.desc"></p><div id="cbody"></div><div class="cb-btns"><button id="cb-ok" class="primary" data-i18n="custom.ok"></button><button id="cb-cancel" data-i18n="cancel"></button></div></div></div>
 <script src="/static/sandbox/sandbox.js"></script></body></html>

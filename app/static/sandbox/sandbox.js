@@ -6,12 +6,12 @@ const t = (k, v = {}) => String((DICT[k] ?? (EN && EN[k]) ?? k)).replace(/\{(\w+
 async function setLang(l) {
   EN = EN || await (await fetch("/static/sandbox/i18n/en.json")).json();
   DICT = l === "en" ? EN : await (await fetch(`/static/sandbox/i18n/${l}.json`)).json(); LANG = l; localStorage.setItem("sbx-lang", l); document.documentElement.lang = l;
-  $("lang").value = l; applyStatic(); setLegend(); badge(); hint(); if (rep) { draw(); issues(); inspect(); renderAudit(); }
+  $("lang").value = l; applyStatic(); if ($('cpal')) buildCustomPalette(); setLegend(); badge(); hint(); if (rep) { draw(); issues(); inspect(); renderAudit(); }
 }
 function applyStatic() {
   document.querySelectorAll("[data-i18n]").forEach((e) => e.textContent = t(e.dataset.i18n));
   document.querySelectorAll("[data-i18n-ph]").forEach((e) => e.placeholder = t(e.dataset.i18nPh));
-  document.querySelectorAll(".pal-i").forEach((e) => e.querySelector("span").textContent = t("kind." + e.dataset.k));
+  document.querySelectorAll(".pal-i[data-k]").forEach((e) => e.querySelector("span").textContent = t("kind." + e.dataset.k));
   document.querySelectorAll(".ct").forEach((e) => { e.querySelector("b").textContent = t("ct." + e.dataset.t); e.querySelector("small").textContent = t("ctd." + e.dataset.t); });
   if (!rep) $("insp").textContent = t("panel.none");
 }
@@ -19,6 +19,22 @@ const api = async (m, p, b) => { const r = await fetch("/api" + p, { method: m, 
 const CT = { cat5e: { c: "#c9a227", m: "copper", max: 100 }, cat6: { c: "#35a7ff", m: "copper", max: 100 }, fiber_mm: { c: "#ff9f43", m: "fiber", max: 550 }, fiber_sm: { c: "#ff5de0", m: "fiber", max: 10000 } };
 const cname = (k) => t("ct." + k);
 const ICON = {
+  "ci-pc": '<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M9 20h6M12 16v4"/>',
+  "ci-laptop": '<rect x="5" y="5" width="14" height="10" rx="1.5"/><path d="M2.5 19h19"/>',
+  "ci-server": '<rect x="4" y="3.5" width="16" height="6" rx="1.5"/><rect x="4" y="13.5" width="16" height="6" rx="1.5"/><path d="M8 6.5h.01M8 16.5h.01"/>',
+  "ci-nas": '<rect x="5" y="3.5" width="14" height="17" rx="1.5"/><path d="M8.5 8h7M8.5 12h7M8.5 16h2"/>',
+  "ci-printer": '<path d="M7 9V4h10v5M7 17H4.5v-8h15v8H17"/><rect x="7" y="14" width="10" height="6"/>',
+  "ci-camera": '<circle cx="12" cy="10" r="6.5"/><circle cx="12" cy="10" r="2.2"/><path d="M8.5 20h7M12 16.5V20"/>',
+  "ci-phone": '<rect x="5" y="4" width="14" height="16" rx="2"/><path d="M8 8h8M9 12h.01M12 12h.01M15 12h.01"/>',
+  "ci-display": '<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/>',
+  "ci-sensor": '<circle cx="12" cy="12" r="2.2"/><path d="M7.5 7.5a6.4 6.4 0 0 0 0 9M16.5 7.5a6.4 6.4 0 0 1 0 9M4.7 4.7a10.4 10.4 0 0 0 0 14.6M19.3 4.7a10.4 10.4 0 0 1 0 14.6"/>',
+  "ci-plc": '<rect x="4" y="3.5" width="16" height="17" rx="1.5"/><path d="M8 8h3M8 12h3M8 16h3M14 8h2M14 12h2M14 16h2"/>',
+  "ci-switch": '<rect x="2.5" y="8" width="19" height="8" rx="1.5"/><path d="M6 12h.01M10 12h.01M14 12h.01M18 12h.01"/>',
+  "ci-router": '<circle cx="12" cy="12" r="8"/><path d="M12 7v10M7 12h10"/>',
+  "ci-ap": '<path d="M5 10a10 10 0 0 1 14 0M8 13a6 6 0 0 1 8 0"/><circle cx="12" cy="17" r="1.5"/>',
+  "ci-tablet": '<rect x="4" y="3.5" width="16" height="17" rx="2"/><path d="M11 17.5h2"/>',
+  "ci-scanner": '<rect x="3" y="11" width="18" height="7" rx="1.5"/><path d="M3 8l18 0M7 14.5h.01"/>',
+  "ci-speaker": '<rect x="6" y="3.5" width="12" height="17" rx="2"/><circle cx="12" cy="14" r="3"/><circle cx="12" cy="7.5" r="1"/>',
   homerouter: '<rect x="3" y="13" width="18" height="6" rx="1.5"/><path d="M7 13V6M17 13V6M10 16h.01M14 16h.01"/>',
   host: '<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M9 20h6M12 16v4"/>', switch: '<rect x="2.5" y="8" width="19" height="8" rx="1.5"/><path d="M6 12h.01M10 12h.01M14 12h.01M18 12h.01"/>',
   router: '<circle cx="12" cy="12" r="8"/><path d="M12 7v10M7 12h10"/>', ap: '<path d="M5 10a10 10 0 0 1 14 0M8 13a6 6 0 0 1 8 0"/><circle cx="12" cy="17" r="1.5"/>',
@@ -40,7 +56,8 @@ const log = (t) => { $("out").textContent += t + "\n"; $("out").scrollTop = 1e9;
 function boot() {
   const LP = setLang(QS.get("lang") || localStorage.getItem("sbx-lang") || ((navigator.language || "en").slice(0, 2) === "ru" ? "ru" : "en"));
   $("pal").innerHTML = ["host", "switch", "poeswitch", "router", "homerouter", "ap", "ipcam", "ipphone", "wifi-client"].map((k) => `<div class="pal-i" data-k="${k}"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#7fc4ff" stroke-width="1.6">${ICON[k]}</svg><span></span></div>`).join("");
-  document.querySelectorAll(".pal-i").forEach((el) => el.addEventListener("pointerdown", (e) => startPaletteDrag(e, el.dataset.k)));
+  buildCustomPalette(); initCustom();
+  document.querySelectorAll(".pal-i[data-k]").forEach((el) => el.addEventListener("pointerdown", (e) => startPaletteDrag(e, el.dataset.k)));
   $("ctypes").innerHTML = Object.entries(CT).map(([k, v]) => `<div class="ct" data-t="${k}"><i style="border-color:${v.c}"></i><div><b></b><small></small></div></div>`).join("");
   document.querySelectorAll(".ct").forEach((el) => el.onclick = () => { cableType = el.dataset.t; localStorage.setItem("sbx-cable", cableType); $("modal").hidden = true; setMode("cable"); });
   $("mcancel").onclick = () => $("modal").hidden = true; $("cableBadge").onclick = () => $("modal").hidden = false;
@@ -183,9 +200,9 @@ function draw() {
   rep.devices.forEach((d) => { const n = svgEl("g", { class: "node" + (sel === d.name ? " sel" : "") + (d.power && d.power.state === "off" ? " off" : ""), transform: `translate(${X(d.x)},${Y(d.y)})`, style: mode === "select" ? "cursor:grab" : "cursor:pointer" }, g);
     svgEl("rect", { class: "box", x: -17, y: -17, width: 34, height: 34, rx: 8 }, n);
     if (d.level) svgEl("circle", { cx: 15, cy: -15, r: 5, fill: lvlColor(d.level), stroke: "#0b1a26", "stroke-width": 1.5, "pointer-events": "none" }, n).appendChild(Object.assign(svgEl("title", {}), { textContent: d.level }));
-    const i = svgEl("g", { transform: "translate(-12,-12)", fill: "none", stroke: "#7fc4ff", "stroke-width": 1.6, "stroke-linecap": "round", "stroke-linejoin": "round", "pointer-events": "none" }, n); i.innerHTML = ICON[d.kind] || ICON.host;
+    const i = svgEl("g", { transform: "translate(-12,-12)", fill: "none", stroke: "#7fc4ff", "stroke-width": 1.6, "stroke-linecap": "round", "stroke-linejoin": "round", "pointer-events": "none" }, n); i.innerHTML = (d.kind === "custom" && d.custom ? ICON["ci-" + d.custom.icon] : ICON[d.kind]) || ICON.host;
     if (d.power) { const on = d.power.state === "on", bb = svgEl("g", { class: "pbadge", "data-tip": "tip.poe.badge" }, n); svgEl("circle", { cx: -15, cy: -15, r: 6.5, fill: on ? "#1f9d63" : "#d9435a", stroke: "#0b1a26", "stroke-width": 1.5 }, bb); svgEl("path", { d: "M-14.5 -19.5l-3 5h2.6l-1 4.5 3.2-5.2h-2.6z", fill: "#fff", "pointer-events": "none" }, bb); }
-    const t = svgEl("text", { y: 31, "pointer-events": "none" }, n); t.textContent = d.name;
+    const nm = svgEl("text", { y: 31, "pointer-events": "none" }, n); nm.textContent = d.name;
     if (d.poe) { const u = svgEl("text", { y: 43, class: "tip", "data-tip": "tip.poe.used", "pointer-events": "none", style: d.poe.ports.some((q) => q.state === "off") ? "fill:#f5b84b!important" : "fill:#7fe3b0!important" }, n); u.textContent = `${d.poe.allocated_w} / ${d.poe.budget_w} ${t("unit.w")}`; }
     const cl = dv && dv.clients.find((c) => c.host === d.name); if (cl) { const u = svgEl("text", { y: 43, class: "tip", "pointer-events": "none", style: cl.source === "apipa" ? "fill:#f5b84b!important" : "" }, n); u.textContent = cl.ip || "–"; }
     n.addEventListener("pointerdown", (e) => onNodeDown(e, d)); });
@@ -239,12 +256,12 @@ function closeMenu() { $("menu").hidden = true; menuOpen = false; }
 function cancelDraft() { if (draft) { draft = null; hint(); if (rep) draw(); } }
 document.addEventListener("pointerdown", (e) => { if (menuOpen && !e.target.closest("#menu") && !e.target.closest(".node")) closeMenu(); });
 
-function startPaletteDrag(e, kind) {
+function startPaletteDrag(e, kind, custom) {
   e.preventDefault(); if (!rep) { toast(t("toast.load_first")); return; }
-  const gh = document.createElement("div"); gh.id = "ghost"; gh.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="#7fc4ff" stroke-width="1.6">${ICON[kind]}</svg>`; document.body.appendChild(gh);
+  const gh = document.createElement("div"); gh.id = "ghost"; gh.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="#7fc4ff" stroke-width="1.6">${custom ? ICON["ci-" + custom.icon] : ICON[kind]}</svg>`; document.body.appendChild(gh);
   const mv = (ev) => { gh.style.left = ev.clientX - 17 + "px"; gh.style.top = ev.clientY - 17 + "px"; }; mv(e);
   const up = (ev) => { document.removeEventListener("pointermove", mv); document.removeEventListener("pointerup", up); gh.remove(); const r = $("plan").getBoundingClientRect();
-    if (ev.clientX > r.left + ox && ev.clientX < r.right && ev.clientY > r.top + oy && ev.clientY < r.bottom) { const m = toM(ev); act("/sandbox/device", { kind, x: Math.max(0, Math.min(W, m.x)), y: Math.max(0, Math.min(H, m.y)) }); } };
+    if (ev.clientX > r.left + ox && ev.clientX < r.right && ev.clientY > r.top + oy && ev.clientY < r.bottom) { const m = toM(ev); act("/sandbox/device", { kind, ...(custom ? { custom } : {}), x: Math.max(0, Math.min(W, m.x)), y: Math.max(0, Math.min(H, m.y)) }); } };
   document.addEventListener("pointermove", mv); document.addEventListener("pointerup", up);
 }
 
@@ -282,7 +299,7 @@ function inspect() {
     $("delc").onclick = () => { selCable = null; act("/sandbox/cable/delete", { device: c.a, interface: c.a_if }); }; return; }
   if (!sel || !dev(sel)) { b.className = "muted"; b.textContent = t("panel.none"); return; } b.className = "";
   const d = dev(sel), p = pos(sel), ifs = Array.isArray(d.interfaces) ? d.interfaces : Object.values(d.interfaces || {});
-  b.innerHTML = `<div><b>${t("insp.name")}</b>${d.name}</div><div><b>${t("insp.type")}</b>${LABEL[(rep.devices.find((x) => x.name === d.name) || {}).kind || d.kind] || d.kind}</div><div><b>${t("insp.pos")}</b>${p.x}, ${p.y}</div>` + ((r) => (r && r.level ? `<div data-tip="tip.insp.level"><b>${t("insp.level")}</b>${esc(r.level)}</div>` : "") + (r && r.os ? `<div data-tip="tip.insp.os"><b>${t("insp.os")}</b>${esc(r.os)}</div>` : ""))(rep.devices.find((x) => x.name === d.name)) + poeBlock(rep.devices.find((x) => x.name === d.name)) + ifs.filter((i) => i.ip).map((i) => `<div><b>${i.name.replace("GigabitEthernet", "Gi").replace("FastEthernet", "Fa")}</b>${i.ip}/${i.prefix}</div>`).join("") +
+  b.innerHTML = `<div><b>${t("insp.name")}</b>${d.name}</div><div><b>${t("insp.type")}</b>${customLabel(rep.devices.find((x) => x.name === d.name)) || LABEL[(rep.devices.find((x) => x.name === d.name) || {}).kind || d.kind] || d.kind}</div><div><b>${t("insp.pos")}</b>${p.x}, ${p.y}</div>` + ((r) => (r && r.level ? `<div data-tip="tip.insp.level"><b>${t("insp.level")}</b>${esc(r.level)}</div>` : "") + (r && r.os ? `<div data-tip="tip.insp.os"><b>${t("insp.os")}</b>${esc(r.os)}</div>` : ""))(rep.devices.find((x) => x.name === d.name)) + customBlock(rep.devices.find((x) => x.name === d.name)) + poeBlock(rep.devices.find((x) => x.name === d.name)) + ifs.filter((i) => i.ip).map((i) => `<div><b>${i.name.replace("GigabitEthernet", "Gi").replace("FastEthernet", "Fa")}</b>${i.ip}/${i.prefix}</div>`).join("") +
     (d.kind === "host" || d.kind === "router" ? `<div style="margin-top:8px"><select id="ipi">${ifs.map((i) => `<option>${i.name}</option>`).join("")}</select> <input id="ipa" placeholder="10.0.0.5"> /<input id="ipp" value="24" style="width:34px"> <button class="btn" id="ipset">${t("insp.setip")}</button></div>` : "") + `<button class="btn danger" id="deld">${t("insp.rmdev")}</button>`;
   if ($("pmode")) $("pmode").onclick = () => act("/sandbox/power", { device: sel, mode: $("pmode").dataset.to });
   if ($("pbset")) $("pbset").onclick = () => act("/sandbox/poe_budget", { device: sel, budget_w: +$("pbw").value });
@@ -294,11 +311,74 @@ async function demo() {
   if (d === "tip") { if (QS.get("pre") === "audit") await runAudit(); await new Promise((r) => setTimeout(r, 300)); const e = document.querySelector(QS.get("sel")); if (e) showTip(e); }
   if (d === "audit") { await runAudit(); }
   if (d === "audit2") { await runAudit(); cellDetail("XP-1", "INET"); $("audit").scrollIntoView(); }
+  if (d === "builder") { openBuilder(); $("cb-name").value = "Vibration sensor"; cb.icon = "sensor"; $("cb-pd").checked = true; $("cb-pdw").value = 6.5; $("cb-role").dispatchEvent(new Event("change")); }
+  if (d === "custom") { const c = { label: "Core 8p", icon: "switch", role: "switch", ports: { rj45: { count: 6, speed: "1G" }, fiber: { count: 2, speed: "10G" } }, poe: { source: { budget_w: 60 } }, bluetooth: true }; await act("/sandbox/device", { kind: "custom", custom: c, x: 20, y: 10 }); sel = rep.devices.filter((x) => x.kind === "custom").pop().name; inspect(); draw(); }
   if (d === "sel") { sel = QS.get("dev"); inspect(); draw(); }
   if (d === "power") { sel = "PC1"; await powerCycle(); }
   if (d === "probe") { sel = "PC1"; await probe(); }
   if (d === "dhcp") { dhcpResult("PC1", await api("POST", "/dhcp", { host: "PC1" })); sel = "PC1"; inspect(); draw(); }
   if (d === "menu") { cableType = "cat6"; setMode("cable"); badge(); const ports = await api("GET", "/sandbox/ports/SW1"), p = pos("SW1"); const r = $("plan").getBoundingClientRect(), st = $("stage").getBoundingClientRect(); draft = null; showMenu("SW1", ports, X(p.x) + r.left - st.left, Y(p.y) + r.top - st.top, () => {}); }
   if (d === "bend") { cableType = "cat6"; setMode("cable"); badge(); const a = pos("PC2"); draft = { a: "PC2", a_if: "eth0", wp: [{ x: 8, y: 30 }, { x: 40, y: 30 }, { x: 40, y: 16 }], cur: { x: 32, y: 14 } }; draw(); hint(); }
+}
+
+// ---------------------------------------------------------------- custom devices, Save / Open
+const customLabel = (r) => r && r.kind === "custom" && r.custom ? esc(r.custom.label) : "";
+function customBlock(r) {
+  if (!r || r.kind !== "custom" || !r.custom) return ""; const c = r.custom, p = c.ports, parts = [];
+  if (p.rj45.count) parts.push(`${p.rj45.count} × RJ-45 ${p.rj45.speed}`); if (p.fiber.count) parts.push(`${p.fiber.count} × ${t("custom.fiber")} ${p.fiber.speed}`);
+  if (c.wifi !== "none") parts.push(t("custom.wifi." + c.wifi)); if (c.bluetooth) parts.push("Bluetooth"); if (c.poe && c.poe.source) parts.push(t("custom.poe_src_short", { w: c.poe.source.budget_w })); if (c.poe && c.poe.powered) parts.push(t("custom.poe_pd_short", { w: c.poe.powered.class_w }));
+  return `<div data-tip="tip.custom.stack"><b>${t("custom.stack")}</b>${parts.map(esc).join(", ")}</div>`;
+}
+const savedCustom = () => { try { return JSON.parse(localStorage.getItem("sbx-custom") || "[]"); } catch { return []; } };
+function buildCustomPalette() {
+  const box = $("cpal"); const l = savedCustom();
+  box.innerHTML = `<div class="pal-i" id="cnew" data-tip="tip.custom.new"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#7fc4ff" stroke-width="1.6"><path d="M12 5v14M5 12h14"/></svg><span>${t("custom.new")}</span></div>` +
+    l.map((c, i) => `<div class="pal-i" data-ci="${i}" data-tip="tip.custom.saved"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#7fc4ff" stroke-width="1.6">${ICON["ci-" + c.icon] || ""}</svg><span>${esc(c.label)}</span><u data-del="${i}" title="${t("custom.forget")}">×</u></div>`).join("");
+  $("cnew").onclick = () => openBuilder();
+  box.querySelectorAll("[data-ci]").forEach((el) => el.addEventListener("pointerdown", (e) => { if (e.target.dataset.del !== undefined) return; startPaletteDrag(e, "custom", savedCustom()[+el.dataset.ci]); }));
+  box.querySelectorAll("[data-del]").forEach((u) => u.onclick = (e) => { e.stopPropagation(); const a = savedCustom(); a.splice(+u.dataset.del, 1); localStorage.setItem("sbx-custom", JSON.stringify(a)); buildCustomPalette(); });
+}
+const ICONS = ["pc", "laptop", "server", "nas", "printer", "camera", "phone", "display", "sensor", "plc", "switch", "router", "ap", "tablet", "scanner", "speaker"], SPEEDS = ["10M", "100M", "1G", "2.5G", "5G", "10G", "25G", "40G", "100G"];
+let cb = null;
+function openBuilder() {
+  cb = { label: "", icon: "sensor", role: "endpoint", wifi: "none", rj: 1, rjs: "100M", fb: 0, fbs: "1G", src: false, srcw: 120, pd: false, pdw: 15.4, bt: false };
+  const sp = (id) => `<select id="${id}">${SPEEDS.map((v) => `<option>${v}</option>`).join("")}</select>`;
+  $("cbody").innerHTML = `
+  <label>${t("custom.name")}<input id="cb-name" maxlength="40" data-tip="tip.custom.name"></label>
+  <div class="cb-icons" id="cb-icons" data-tip="tip.custom.icon">${ICONS.map((k) => `<button type="button" data-ic="${k}"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#7fc4ff" stroke-width="1.6">${ICON["ci-" + k]}</svg></button>`).join("")}</div>
+  <label>${t("custom.role")}<select id="cb-role" data-tip="tip.custom.role"><option value="endpoint">${t("custom.role.endpoint")}</option><option value="switch">${t("custom.role.switch")}</option><option value="router">${t("custom.role.router")}</option></select></label>
+  <label>${t("custom.wifi")}<select id="cb-wifi" data-tip="tip.custom.wifi"><option value="none">${t("custom.wifi.none")}</option><option value="client">${t("custom.wifi.client")}</option><option value="ap">${t("custom.wifi.ap")}</option></select></label>
+  <div class="cb-row" id="cb-rjrow" data-tip="tip.custom.rj45"><span>RJ-45</span><input id="cb-rj" type="number" min="0" max="48" value="1"> ${sp("cb-rjs")}</div>
+  <div class="cb-row" id="cb-fbrow" data-tip="tip.custom.fiber"><span>${t("custom.fiber")}</span><input id="cb-fb" type="number" min="0" max="8" value="0"> ${sp("cb-fbs")}</div>
+  <label class="cb-chk" data-tip="tip.custom.bt"><input id="cb-bt" type="checkbox"> Bluetooth <small>${t("custom.bt_note")}</small></label>
+  <label class="cb-chk" id="cb-srcrow" data-tip="tip.custom.src"><input id="cb-src" type="checkbox"> ${t("custom.poe_src")} <input id="cb-srcw" type="number" min="1" max="2000" value="120" style="width:64px"> ${t("unit.w")}</label>
+  <label class="cb-chk" id="cb-pdrow" data-tip="tip.custom.pd"><input id="cb-pd" type="checkbox"> ${t("custom.poe_pd")} <input id="cb-pdw" type="number" min="1" max="100" step="0.1" value="15.4" style="width:64px"> ${t("unit.w")}</label>
+  <div id="cb-err" class="cb-err"></div>`;
+  $("cb-rjs").value = "100M"; $("cb-fbs").value = "1G";
+  const refresh = () => {
+    const role = $("cb-role").value, wifi = $("cb-wifi").value; document.querySelectorAll("#cb-icons button").forEach((b) => b.classList.toggle("on", b.dataset.ic === cb.icon));
+    $("cb-rjrow").hidden = wifi !== "none" && wifi !== "ap"; $("cb-fbrow").hidden = wifi !== "none"; $("cb-rj").disabled = wifi === "ap"; if (wifi === "ap") $("cb-rj").value = 1;
+    $("cb-srcrow").hidden = role === "endpoint" || wifi !== "none"; $("cb-pdrow").hidden = wifi === "client";
+    $("cb-wifi").disabled = role !== "endpoint"; if (role !== "endpoint") $("cb-wifi").value = "none";
+  };
+  $("cb-icons").onclick = (e) => { const b = e.target.closest("[data-ic]"); if (b) { cb.icon = b.dataset.ic; refresh(); } };
+  ["cb-role", "cb-wifi"].forEach((id) => $(id).onchange = refresh); refresh(); $("cmodal").hidden = false; $("cb-name").focus();
+}
+function builderSpec() {
+  const role = $("cb-role").value, wifi = $("cb-wifi").value, num = (id) => +$(id).value || 0;
+  const c = { label: $("cb-name").value.trim(), icon: cb.icon, role, wifi, bluetooth: $("cb-bt").checked, ports: { rj45: { count: wifi === "client" ? 0 : num("cb-rj"), speed: $("cb-rjs").value }, fiber: { count: wifi === "none" ? num("cb-fb") : 0, speed: $("cb-fbs").value } }, poe: {} };
+  if (!$("cb-srcrow").hidden && $("cb-src").checked) c.poe.source = { budget_w: num("cb-srcw") };
+  if (!$("cb-pdrow").hidden && $("cb-pd").checked) c.poe.powered = { class_w: num("cb-pdw"), draw_w: Math.min(num("cb-pdw"), 8) };
+  return c;
+}
+function initCustom() {
+  $("cb-cancel").onclick = () => $("cmodal").hidden = true;
+  const submit = async (save) => { const c = builderSpec(); try { await api("POST", "/sandbox/custom/check", c); } catch (e) { $("cb-err").textContent = e.message; return; }
+    if (save) { const a = savedCustom().filter((x) => x.label !== c.label); a.push(c); localStorage.setItem("sbx-custom", JSON.stringify(a)); buildCustomPalette(); toast(t("custom.saved", { name: c.label })); } $("cmodal").hidden = true; };
+  $("cb-ok").onclick = () => submit(true);
+  $("bSave").onclick = async () => { if (!rep) { toast(t("toast.load_first")); return; } try { const j = await api("GET", "/sandbox/export"); const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(j, null, 1)], { type: "application/json" })); a.download = "scenario.json"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); } catch (e) { toast(e.message); } };
+  $("bOpen").onclick = () => $("openf").click();
+  $("openf").onchange = async () => { const f = $("openf").files[0]; $("openf").value = ""; if (!f) return; let spec; try { spec = JSON.parse(await f.text()); } catch { toast(t("err.bad_file")); return; }
+    try { view = { z: 1, px: 0, py: 0 }; apply(await api("POST", "/sandbox/load", spec)); sel = selCable = null; $("out").textContent = ""; setMode("select"); toast(t("file.opened", { name: f.name })); } catch (e) { toast(e.message); } };
 }
 boot(); initTips();
