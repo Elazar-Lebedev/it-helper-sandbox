@@ -1,11 +1,11 @@
 # How to run on macOS / Как запустить на macOS
 
+Quick start / Быстрый старт: see README-FIRST-MAC.txt.
+
 Status / Статус: UNTESTED on a real Mac. Written from the Windows version; please report problems. / НЕ проверено на настоящем Mac. Сделано по образцу Windows-версии, сообщайте о проблемах.
 
 ## English
-1. Install Python 3.12, either way works on Apple Silicon (M1/M2/M3...) and Intel:
-   - python.org: https://www.python.org/downloads/macos/ (universal installer), or
-   - Homebrew: `brew install python@3.12`
+1. You do not need to install Python. If it is missing, the launcher asks Y/N and then downloads a private Python 3.12 and all libraries into the `.tools` folder (uv from astral-sh, HTTPS, SHA-256 checked, no sudo, nothing system-wide). If you prefer your own: python.org installer or `brew install python@3.12` (Apple Silicon and Intel).
 2. Unzip the archive. A zip downloaded from a browser is quarantined by Gatekeeper. If double-clicking START-MAC.command says it "cannot be opened", open Terminal in the folder and run:
    `xattr -dr com.apple.quarantine .`
    `chmod +x START-MAC.command`
@@ -17,9 +17,7 @@ Status / Статус: UNTESTED on a real Mac. Written from the Windows version;
 Everything runs on your Mac only. Nothing is sent anywhere.
 
 ## Русский
-1. Установите Python 3.12 (работает и на Apple Silicon M1/M2/M3, и на Intel):
-   - с python.org: https://www.python.org/downloads/macos/ , или
-   - через Homebrew: `brew install python@3.12`
+1. Python ставить не нужно. Если его нет, запускатор спросит Y/N и скачает отдельный Python 3.12 и все библиотеки в папку `.tools` (uv от astral-sh, HTTPS, проверка SHA-256, без sudo, в систему ничего не ставится). Если хотите свой: установщик с python.org или `brew install python@3.12` (Apple Silicon и Intel).
 2. Распакуйте архив. Zip, скачанный браузером, помечен Gatekeeper как карантинный. Если при двойном щелчке по START-MAC.command пишет, что файл нельзя открыть, откройте Терминал в этой папке и выполните:
    `xattr -dr com.apple.quarantine .`
    `chmod +x START-MAC.command`

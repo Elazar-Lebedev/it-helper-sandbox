@@ -13,7 +13,7 @@ A small network sandbox for IT people: draw a floor plan, place PCs, switches, r
 ## Run
 
 Windows: see README-WINDOWS.md (double-click START-WINDOWS.bat).
-macOS (untested on a real Mac): see README-MAC.md (double-click START-MAC.command). / macOS (не проверено на настоящем Mac): см. README-MAC.md.
+macOS (untested on a real Mac): README-FIRST-MAC.txt and README-MAC.md. / macOS (не проверено на настоящем Mac): README-FIRST-MAC.txt, README-MAC.md.
 
 
     pip install -r requirements.txt

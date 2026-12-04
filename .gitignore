@@ -24,3 +24,5 @@ node_modules/
 uv.log
 e2e-shots/
 .DS_Store
+.tools/
+.venv/
