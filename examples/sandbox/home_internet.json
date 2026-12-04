@@ -1,0 +1,58 @@
+{
+ "name": "Home network + Internet (router DHCP, change its IP, renew)",
+ "floorplan": {
+  "width_m": 40,
+  "height_m": 20
+ },
+ "devices": [
+  {
+   "name": "INTERNET",
+   "kind": "internet",
+   "x": 20,
+   "y": 3
+  },
+  {
+   "name": "ROUTER",
+   "kind": "homerouter",
+   "x": 20,
+   "y": 9
+  },
+  {
+   "name": "PC1",
+   "kind": "host",
+   "dhcp": true,
+   "x": 12,
+   "y": 15
+  },
+  {
+   "name": "PC2",
+   "kind": "host",
+   "dhcp": true,
+   "x": 28,
+   "y": 15
+  }
+ ],
+ "cables": [
+  {
+   "a": "ROUTER",
+   "a_if": "WAN",
+   "b": "INTERNET",
+   "b_if": "eth0",
+   "type": "cat6"
+  },
+  {
+   "a": "ROUTER",
+   "a_if": "LAN1",
+   "b": "PC1",
+   "b_if": "eth0",
+   "type": "cat6"
+  },
+  {
+   "a": "ROUTER",
+   "a_if": "LAN2",
+   "b": "PC2",
+   "b_if": "eth0",
+   "type": "cat6"
+  }
+ ]
+}

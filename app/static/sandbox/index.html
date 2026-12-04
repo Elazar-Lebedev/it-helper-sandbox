@@ -17,12 +17,15 @@
   <aside id="palette"><h4 data-i18n="pal.title"></h4><div id="pal"></div><h4 data-i18n="custom.title"></h4><div id="cpal"></div><h4 data-i18n="cables.title"></h4><div id="legend"></div></aside>
   <section id="stage"><svg id="plan"></svg><div id="scale"></div><div id="hint"></div><div id="touchbar" hidden><button id="tbUndo" data-i18n="btn.undo_bend"></button><button id="tbCancel" data-i18n="btn.cancel_cable"></button></div><div id="zoombar"><button id="zin">+</button><button id="zout">−</button><button id="zfit">⤢</button></div><div id="menu" hidden></div><div id="toast" hidden></div></section>
   <aside id="side">
-    <div class="card"><h4 data-i18n="panel.selected"></h4><div id="insp" class="muted"></div></div>
-    <div class="card"><h4 data-i18n="panel.issues"></h4><div id="issues" class="muted">–</div></div>
-    <div class="card"><h4 data-i18n="panel.audit"></h4><div class="row"><button class="btn" id="bAudit" data-i18n="btn.audit"></button></div><div id="audit" class="muted"></div></div>
-    <div class="card"><h4 data-i18n="panel.dhcp"></h4><div class="row"><button class="btn" id="bPower" data-i18n="btn.powercycle"></button><button class="btn" id="bProbe" data-i18n="btn.probe"></button></div><div id="dhcp" class="muted"></div></div>
-    <div class="card grow"><h4><span data-i18n="panel.console"></span> <span id="cdev"></span></h4><pre id="out"></pre>
+    <div class="grp" data-i18n="grp.device" data-tip="tip.grp.device"></div>
+    <div class="card" id="c-sel"><h4 data-i18n="panel.selected"></h4><div id="insp" class="muted"></div></div>
+    <div class="grp" data-i18n="grp.cli" data-tip="tip.grp.cli"></div>
+    <div class="card grow" id="c-con"><h4><span data-i18n="panel.console"></span> <span id="cdev"></span></h4><pre id="out"></pre>
       <form id="cform"><span id="prompt">&gt;</span><input id="cin" autocomplete="off" data-i18n-ph="console.placeholder" disabled></form></div>
+    <div class="grp" data-i18n="grp.check" data-tip="tip.grp.check"></div>
+    <div class="card" id="c-iss"><h4 data-i18n="panel.issues"></h4><div id="issues" class="muted">–</div></div>
+    <div class="card" id="c-aud"><h4 data-i18n="panel.audit"></h4><div class="row"><button class="btn" id="bAudit" data-i18n="btn.audit"></button></div><div id="audit" class="muted"></div></div>
+    <div class="card" id="c-dhcp"><h4 data-i18n="panel.dhcp"></h4><div class="row"><button class="btn" id="bPower" data-i18n="btn.powercycle"></button><button class="btn" id="bProbe" data-i18n="btn.probe"></button></div><div id="dhcp" class="muted"></div></div>
   </aside>
 </main>
 <div id="modal" hidden><div class="dlg"><h3 data-i18n="modal.title"></h3><p class="muted" data-i18n="modal.desc"></p><div id="ctypes"></div><button id="mcancel" data-i18n="cancel"></button></div></div>

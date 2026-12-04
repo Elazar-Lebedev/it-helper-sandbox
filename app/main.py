@@ -778,6 +778,14 @@ def sandbox_custom_check(body: dict):
         return JSONResponse(status_code=400, content={"detail": str(exc), "code": code, "params": getattr(exc, "params", {})})
 
 
+@app.get("/api/sandbox/state")
+def sandbox_state(x_workspace: str | None = Header(default=None)):
+    """Current topology and report (used after actions that change hosts outside the sandbox calls)."""
+    w = ws(x_workspace)
+    with w.lock:
+        return {"topology": w.topology(), "report": _sb(w).refresh()}
+
+
 @app.post("/api/sandbox/rename")
 def sandbox_rename(body: dict, x_workspace: str | None = Header(default=None)):
     """Rename a device that is already on the plan (name only)."""

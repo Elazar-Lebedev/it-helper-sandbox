@@ -14,11 +14,13 @@ function applyStatic() {
   document.querySelectorAll(".pal-i[data-k]").forEach((e) => e.querySelector("span").textContent = t("kind." + e.dataset.k));
   document.querySelectorAll(".ct").forEach((e) => { e.querySelector("b").textContent = t("ct." + e.dataset.t); e.querySelector("small").textContent = t("ctd." + e.dataset.t); });
   if (!rep) $("insp").textContent = t("panel.none");
+  document.querySelectorAll("#side .card > h4").forEach((h) => { if (!h.querySelector(".chev")) h.insertAdjacentHTML("afterbegin", '<i class="chev"></i>'); });
 }
 const api = async (m, p, b) => { const r = await fetch("/api" + p, { method: m, headers: { "Content-Type": "application/json", "X-Workspace": WID }, body: b ? JSON.stringify(b) : undefined }); const j = await r.json().catch(() => ({})); if (!r.ok) { throw new Error(j.code && ("err." + j.code) in DICT ? t("err." + j.code, j.params) : (j.detail || t("err.default"))); } return j; };
 const CT = { cat5e: { c: "#c9a227", m: "copper", max: 100 }, cat6: { c: "#35a7ff", m: "copper", max: 100 }, fiber_mm: { c: "#ff9f43", m: "fiber", max: 550 }, fiber_sm: { c: "#ff5de0", m: "fiber", max: 10000 } };
 const cname = (k) => t("ct." + k);
 const ICON = {
+  internet: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3.5 3.5 3.5 14.5 0 18M12 3c-3.5 3.5-3.5 14.5 0 18"/>',
   "ci-pc": '<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M9 20h6M12 16v4"/>',
   "ci-laptop": '<rect x="5" y="5" width="14" height="10" rx="1.5"/><path d="M2.5 19h19"/>',
   "ci-server": '<rect x="4" y="3.5" width="16" height="6" rx="1.5"/><rect x="4" y="13.5" width="16" height="6" rx="1.5"/><path d="M8 6.5h.01M8 16.5h.01"/>',
@@ -55,7 +57,7 @@ const log = (t) => { $("out").textContent += t + "\n"; $("out").scrollTop = 1e9;
 
 function boot() {
   const LP = setLang(QS.get("lang") || localStorage.getItem("sbx-lang") || ((navigator.language || "en").slice(0, 2) === "ru" ? "ru" : "en"));
-  $("pal").innerHTML = ["host", "switch", "poeswitch", "router", "homerouter", "ap", "ipcam", "ipphone", "wifi-client"].map((k) => `<div class="pal-i" data-k="${k}"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#7fc4ff" stroke-width="1.6">${ICON[k]}</svg><span></span></div>`).join("");
+  $("pal").innerHTML = ["host", "switch", "poeswitch", "router", "homerouter", "ap", "ipcam", "ipphone", "wifi-client", "internet"].map((k) => `<div class="pal-i" data-k="${k}"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#7fc4ff" stroke-width="1.6">${ICON[k]}</svg><span></span></div>`).join("");
   buildCustomPalette(); initCustom();
   document.querySelectorAll(".pal-i[data-k]").forEach((el) => el.addEventListener("pointerdown", (e) => startPaletteDrag(e, el.dataset.k)));
   $("ctypes").innerHTML = Object.entries(CT).map(([k, v]) => `<div class="ct" data-t="${k}"><i style="border-color:${v.c}"></i><div><b></b><small></small></div></div>`).join("");
@@ -271,7 +273,7 @@ function dhcpResult(n, r) {
   const ip = r.ip;
   if (r.lease) log(t("dhcp.got", { dev: n, ip: `${r.lease.ip}/${r.lease.prefix}`, server: r.lease.server, sip: r.lease.server_ip }));
   else log(t("dhcp.apipa", { dev: n, ip }));
-  api("GET", "/topology").then((tp) => { topo = tp; inspect(); }); refreshDhcp();
+  api("GET", "/sandbox/state").then((r) => { apply(r); }).catch(() => {}); refreshDhcp();
 }
 function issues() {
   const b = $("issues"); b.innerHTML = ""; const add = (c, t) => { const d = document.createElement("div"); d.className = "iss " + c; d.textContent = t; b.appendChild(d); };
@@ -279,7 +281,8 @@ function issues() {
   rep.devices.filter((d) => d.power && d.power.state === "off").forEach((d) => add("bad", t("issue.poe", { dev: d.name, why: t("poe.why." + d.power.reason) })));
   rep.wifi.forEach((w) => w.ok ? (w.rssi < -70 && add("warn", t("issue.wifi_weak", { client: w.client, rssi: w.rssi, ap: w.ap }))) : add("bad", t("issue.wifi_none", { client: w.client })));
   rep.problems.forEach((p) => add("bad", (p.cable ? p.cable + ": " : "") + (p.error || JSON.stringify(p))));
-  if (!b.children.length) add("ok", t("issue.none"));
+  const n = b.querySelectorAll(".iss.bad,.iss.warn").length; if (!n) add("ok", t("issue.none"));
+  const h = document.querySelector("#c-iss > h4"); if (h) { let c = h.querySelector(".cnt"); if (!c) { c = document.createElement("span"); c.className = "cnt"; h.insertBefore(c, h.querySelector(".qm")); } c.textContent = n ? ` (${n})` : ""; c.className = "cnt" + (n ? " bad" : ""); }
 }
 function poeBlock(r) {
   if (!r) return ""; let h = "";
@@ -298,13 +301,48 @@ function inspect() {
     b.className = ""; b.innerHTML = `<div><b>${t("insp.cable")}</b>${cname(c.type)}</div><div><b>${t("insp.ends")}</b>${c.a} ${c.a_if} ↔ ${c.b} ${c.b_if}</div><div><b>${t("insp.length")}</b>${t("insp.length.v", { len: c.length_m, max: c.max_m })}</div><div><b>${t("insp.bends")}</b>${c.route.length}</div><div><b>${t("insp.link")}</b>${c.ok ? t("insp.up") : t("insp.down")}</div><button class="btn danger" id="delc">${t("insp.rmcable")}</button>`;
     $("delc").onclick = () => { selCable = null; act("/sandbox/cable/delete", { device: c.a, interface: c.a_if }); }; return; }
   if (!sel || !dev(sel)) { b.className = "muted"; b.textContent = t("panel.none"); return; } b.className = "";
-  const d = dev(sel), p = pos(sel), ifs = Array.isArray(d.interfaces) ? d.interfaces : Object.values(d.interfaces || {});
-  b.innerHTML = `<div><b>${t("insp.name")}</b>${d.name}</div><div><b>${t("insp.type")}</b>${customLabel(rep.devices.find((x) => x.name === d.name)) || LABEL[(rep.devices.find((x) => x.name === d.name) || {}).kind || d.kind] || d.kind}</div><div><b>${t("insp.pos")}</b>${p.x}, ${p.y}</div>` + ((r) => (r && r.level ? `<div data-tip="tip.insp.level"><b>${t("insp.level")}</b>${esc(r.level)}</div>` : "") + (r && r.os ? `<div data-tip="tip.insp.os"><b>${t("insp.os")}</b>${esc(r.os)}</div>` : ""))(rep.devices.find((x) => x.name === d.name)) + customBlock(rep.devices.find((x) => x.name === d.name)) + poeBlock(rep.devices.find((x) => x.name === d.name)) + ifs.filter((i) => i.ip).map((i) => `<div><b>${i.name.replace("GigabitEthernet", "Gi").replace("FastEthernet", "Fa")}</b>${i.ip}/${i.prefix}</div>`).join("") +
-    (d.kind === "host" || d.kind === "router" ? `<div style="margin-top:8px"><select id="ipi">${ifs.map((i) => `<option>${i.name}</option>`).join("")}</select> <input id="ipa" placeholder="10.0.0.5"> /<input id="ipp" value="24" style="width:34px"> <button class="btn" id="ipset">${t("insp.setip")}</button></div>` : "") + `<button class="btn danger" id="deld">${t("insp.rmdev")}</button>`;
+  const d = dev(sel), p = pos(sel), r = rep.devices.find((x) => x.name === d.name) || {}, ifs = Array.isArray(d.interfaces) ? d.interfaces : Object.values(d.interfaces || {});
+  const short = (n) => n.replace("GigabitEthernet", "Gi").replace("FastEthernet", "Fa");
+  let props = `<div class="kv"><b>${t("insp.name")}</b><input id="rn" value="${esc(d.name)}" maxlength="24" data-tip="tip.rename"> <button class="btn" id="rnb" data-tip="tip.rename">${t("rename.btn")}</button></div><div class="kv"><b>${t("insp.type")}</b>${customLabel(r) || LABEL[r.kind || d.kind] || d.kind}</div><div class="kv"><b>${t("insp.pos")}</b>${p.x}, ${p.y}</div>` +
+    (r.level ? `<div class="kv" data-tip="tip.insp.level"><b>${t("insp.level")}</b>${esc(r.level)}</div>` : "") + (r.os ? `<div class="kv" data-tip="tip.insp.os"><b>${t("insp.os")}</b>${esc(r.os)}</div>` : "");
+  let net = "";
+  if (r.kind === "homerouter") net += `<div class="kv"><b>LAN</b>${esc(r.dhcp.ip)}/${r.dhcp.prefix}</div>`;
+  else net += ifs.filter((i) => i.ip).map((i) => `<div class="kv"><b>${short(i.name)}</b>${i.ip}/${i.prefix}</div>`).join("");
+  if (r.kind === "host") net += `<div class="kv" data-tip="tip.addr.source"><b>${t("addr.source")}</b>${t("addr.src." + (r.addr_source || "static"))}</div><button class="btn" id="renew" data-tip="tip.renew">${t("btn.renew")}</button>`;
+  if (["host", "router", "homerouter"].includes(d.kind)) net += `<div style="margin-top:8px"><select id="ipi">${r.kind === "homerouter" ? `<option value="LAN1">LAN</option>` : ifs.map((i) => `<option>${i.name}</option>`).join("")}</select> <input id="ipa" placeholder="10.0.0.5"> /<input id="ipp" value="24" style="width:34px"> <button class="btn" id="ipset">${t("insp.setip")}</button></div>`;
+  if (r.kind === "internet") net += `<div class="kv"><b>${t("inet.port")}</b>${esc(r.ip)}</div><div class="kv" data-tip="tip.inet.answers"><b>${t("inet.answers")}</b></div>` + Object.entries(r.answers || {}).map(([a, n]) => `<div class="kv small">${esc(a)} <span class="muted">${esc(n)}</span></div>`).join("");
+  let dh = "";
+  if (r.kind === "homerouter") { const q = r.dhcp;
+    dh = `<label class="kv" data-tip="tip.dhcp.enable"><input type="checkbox" id="dh-en" ${q.enabled ? "checked" : ""}> ${t("dhcp.enable")}</label><div class="kv" data-tip="tip.dhcp.range"><b>${t("dhcp.range")}</b><input id="dh-a" value="${esc(q.start)}" size="15"> – <input id="dh-b" value="${esc(q.end)}" size="15"></div><button class="btn" id="dh-set">${t("dhcp.apply")}</button><div class="muted small">${t("dhcp.after_ip")}</div>`; }
+  if (r.kind === "router") { const rows = r.dhcp_ifaces || [];
+    dh = rows.length ? `<div class="kv" data-tip="tip.dhcp.iface"><b>${t("dhcp.iface")}</b><select id="dh-if">${rows.map((x) => `<option value="${x.iface}">${short(x.iface)} ${x.ip}/${x.prefix}</option>`).join("")}</select></div><label class="kv" data-tip="tip.dhcp.enable"><input type="checkbox" id="dh-en"> ${t("dhcp.enable")}</label><div class="kv" data-tip="tip.dhcp.range"><b>${t("dhcp.range")}</b><input id="dh-a" size="15"> – <input id="dh-b" size="15"></div><div class="muted small">${t("dhcp.range_empty")}</div><button class="btn" id="dh-set">${t("dhcp.apply")}</button><div class="muted small">${t("dhcp.after_ip")}</div>` : `<div class="muted small">${t("dhcp.need_ip")}</div>`; }
+  const pw = poeBlock(r), st = customBlock(r);
+  b.innerHTML = sect("props", "sec.props", "tip.sec.props", props) + sect("net", "sec.net", "tip.sec.net", net) + sect("dhcpcfg", "sec.dhcp", "tip.sec.dhcp", dh) + sect("power", "sec.power", "tip.sec.power", pw) + sect("stack", "sec.stack", "tip.sec.stack", st, false) + `<button class="btn danger" id="deld">${t("insp.rmdev")}</button>`;
   if ($("pmode")) $("pmode").onclick = () => act("/sandbox/power", { device: sel, mode: $("pmode").dataset.to });
   if ($("pbset")) $("pbset").onclick = () => act("/sandbox/poe_budget", { device: sel, budget_w: +$("pbw").value });
   $("deld").onclick = () => { const n = sel; sel = null; act("/sandbox/device/delete", { name: n }); };
-  if ($("ipset")) $("ipset").onclick = () => act("/sandbox/ip", { device: sel, interface: $("ipi").value, ip: $("ipa").value, prefix: +$("ipp").value });
+  const rename = async () => { const nn = $("rn").value.trim(); if (nn === sel) return; const old = sel; if (await act("/sandbox/rename", { device: old, name: nn })) { sel = nn; inspect(); draw(); } };
+  $("rnb").onclick = rename; $("rn").onkeydown = (e) => { if (e.key === "Enter") rename(); };
+  if ($("renew")) $("renew").onclick = async () => { try { dhcpResult(sel, await api("POST", "/dhcp", { host: sel })); } catch (x) { toast(x.message); } };
+  if ($("ipset")) $("ipset").onclick = async () => { if (await act("/sandbox/ip", { device: sel, interface: $("ipi").value, ip: $("ipa").value, prefix: +$("ipp").value })) { if (["router", "homerouter"].includes(d.kind)) toast(t("dhcp.after_ip")); refreshDhcp(); } };
+  if ($("dh-set")) { const fill = () => { const x = (r.dhcp_ifaces || []).find((y) => y.iface === $("dh-if").value); if (x) { $("dh-en").checked = x.enabled; $("dh-a").value = x.start || ""; $("dh-b").value = x.end || ""; } };
+    if ($("dh-if")) { $("dh-if").onchange = fill; fill(); }
+    $("dh-set").onclick = async () => { if (await act("/sandbox/dhcp_config", { device: sel, interface: $("dh-if") ? $("dh-if").value : "", enabled: $("dh-en").checked, start: $("dh-a").value.trim(), end: $("dh-b").value.trim() })) { toast(t("dhcp.saved")); refreshDhcp(); } }; }
+}
+const FOLD = (() => { try { return JSON.parse(localStorage.getItem("sbx-fold") || "{}"); } catch { return {}; } })();
+const isOpen = (id, def) => (id in FOLD ? FOLD[id] : def);
+const sect = (id, title, tip, html, def = true) => html ? `<div class="sec${isOpen(id, def) ? "" : " fold"}" data-sec="${id}"><h5 data-tip="${tip}" tabindex="0" role="button" aria-expanded="${isOpen(id, def)}"><i class="chev"></i>${t(title)}</h5><div class="sb">${html}</div></div>` : "";
+function toggleFold(el, id, def) { const open = el.classList.contains("fold"); el.classList.toggle("fold", !open); FOLD[id] = open; localStorage.setItem("sbx-fold", JSON.stringify(FOLD)); const h = el.querySelector(":scope > h5, :scope > h4"); if (h) h.setAttribute("aria-expanded", String(open)); }
+function initFold() {
+  const DEF = { "c-aud": false, "c-dhcp": false };
+  document.querySelectorAll("#side .card").forEach((c) => { const id = c.id, open = isOpen(id, DEF[id] ?? true); c.classList.toggle("fold", !open); const h = c.querySelector(":scope > h4"); if (h) { h.tabIndex = 0; h.setAttribute("role", "button"); h.setAttribute("aria-expanded", String(open)); if (!h.querySelector(".chev")) h.insertAdjacentHTML("afterbegin", '<i class="chev"></i>'); } });
+  document.querySelectorAll("#side .grp").forEach((g) => { g.tabIndex = 0; });
+  document.addEventListener("click", (e) => {
+    if (e.target.closest(".qm")) return;
+    const h5 = e.target.closest("#insp .sec > h5"); if (h5) { const sc = h5.parentElement; toggleFold(sc, sc.dataset.sec); return; }
+    const h4 = e.target.closest("#side .card > h4"); if (h4) { const c = h4.parentElement; toggleFold(c, c.id); }
+  });
+  document.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target.matches && e.target.matches("#insp .sec > h5, #side .card > h4")) { e.preventDefault(); e.target.click(); } });
 }
 async function demo() {
   const d = QS.get("demo"); if (!d) return;
@@ -313,6 +351,7 @@ async function demo() {
   if (d === "audit2") { await runAudit(); cellDetail("XP-1", "INET"); $("audit").scrollIntoView(); }
   if (d === "builder") { openBuilder(); $("cb-name").value = "Vibration sensor"; cb.icon = "sensor"; $("cb-pd").checked = true; $("cb-pdw").value = 6.5; $("cb-role").dispatchEvent(new Event("change")); }
   if (d === "custom") { const c = { label: "Core 8p", icon: "switch", role: "switch", ports: { rj45: { count: 6, speed: "1G" }, fiber: { count: 2, speed: "10G" } }, poe: { source: { budget_w: 60 } }, bluetooth: true }; await act("/sandbox/device", { kind: "custom", custom: c, x: 20, y: 10 }); sel = rep.devices.filter((x) => x.kind === "custom").pop().name; inspect(); draw(); }
+  if (d === "home") { await act("/sandbox/ip", { device: "ROUTER", interface: "LAN1", ip: "10.5.5.1", prefix: 24 }); sel = QS.get("dev") || "ROUTER"; inspect(); draw(); }
   if (d === "sel") { sel = QS.get("dev"); inspect(); draw(); }
   if (d === "power") { sel = "PC1"; await powerCycle(); }
   if (d === "probe") { sel = "PC1"; await probe(); }
@@ -381,4 +420,4 @@ function initCustom() {
   $("openf").onchange = async () => { const f = $("openf").files[0]; $("openf").value = ""; if (!f) return; let spec; try { spec = JSON.parse(await f.text()); } catch { toast(t("err.bad_file")); return; }
     try { view = { z: 1, px: 0, py: 0 }; apply(await api("POST", "/sandbox/load", spec)); sel = selCable = null; $("out").textContent = ""; setMode("select"); toast(t("file.opened", { name: f.name })); } catch (e) { toast(e.message); } };
 }
-boot(); initTips();
+boot(); initTips(); initFold();

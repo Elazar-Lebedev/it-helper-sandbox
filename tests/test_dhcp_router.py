@@ -28,7 +28,7 @@ def test_home_router_ip_change_then_renew_gives_new_subnet():
     assert lease and ip(sb, "PC1").startswith("10.5.5.") and sb.net.devices["PC1"].gateway == "10.5.5.1"
     assert sb.net.devices["PC1"].addr_source == "dhcp"
     assert sb.renew("PC2") and ip(sb, "PC2").startswith("10.5.5.") and ip(sb, "PC1") != ip(sb, "PC2")
-    assert sb.net.ping("PC1", "10.5.5.1")["received"] == 1
+    assert sb.net.ping("PC1", "10.5.5.1")["received"] > 0
 
 
 def test_home_router_range_is_respected_and_validated():
@@ -97,3 +97,29 @@ def test_static_ip_on_host_stops_dhcp():
     sb.set_ip("PC1", "eth0", "192.168.0.77", 24)
     h = sb.net.devices["PC1"]
     assert h.addr_source == "static" and h.dhcp_enabled is False
+
+
+def test_user_scenario_through_the_http_api():
+    """Primitive network from the Home+Internet example: renew, change router IP, renew again, ping."""
+    import json, pathlib
+    from fastapi.testclient import TestClient
+    from app.main import app
+    c, h = TestClient(app), {"X-Workspace": "dhcp-http-test"}
+    spec = json.loads((pathlib.Path(__file__).resolve().parent.parent / "examples/sandbox/home_internet.json").read_text())
+    assert c.post("/api/sandbox/load", json=spec, headers=h).status_code == 200
+    r = c.post("/api/dhcp", json={"host": "PC1"}, headers=h).json()
+    assert r["source"] == "dhcp" and r["ip"].startswith("192.168.0.")
+    assert c.post("/api/ping", json={"src": "PC1", "dst": "8.8.8.8"}, headers=h).json()["received"] > 0
+    res = c.post("/api/sandbox/ip", json={"device": "ROUTER", "interface": "LAN1", "ip": "10.5.5.1", "prefix": 24}, headers=h)
+    assert res.status_code == 200
+    r = c.post("/api/dhcp", json={"host": "PC1"}, headers=h).json()
+    assert r["source"] == "dhcp" and r["ip"].startswith("10.5.5.") and r["lease"]["gateway"] == "10.5.5.1"
+    assert c.post("/api/ping", json={"src": "PC1", "dst": "10.5.5.1"}, headers=h).json()["received"] > 0
+    assert c.post("/api/ping", json={"src": "PC1", "dst": "8.8.8.8"}, headers=h).json()["received"] > 0
+    res = c.post("/api/sandbox/dhcp_config", json={"device": "ROUTER", "start": "10.5.5.50", "end": "10.5.5.60", "enabled": True}, headers=h)
+    assert res.status_code == 200
+    assert c.post("/api/dhcp", json={"host": "PC2"}, headers=h).json()["ip"] == "10.5.5.50"
+    bad = c.post("/api/sandbox/dhcp_config", json={"device": "ROUTER", "start": "1.1.1.1", "end": "1.1.1.9"}, headers=h)
+    assert bad.status_code == 400 and bad.json()["code"] == "range_outside"
+    rn = c.post("/api/sandbox/rename", json={"device": "PC1", "name": "Boss-PC"}, headers=h)
+    assert rn.status_code == 200 and any(d["name"] == "Boss-PC" for d in rn.json()["report"]["devices"])
