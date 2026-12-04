@@ -19,7 +19,7 @@ Windows: see README-WINDOWS.md (double-click START-WINDOWS.bat).
     uvicorn app.main:app --port 8000
     # open http://localhost:8000/sandbox
 
-Tests: `pip install pytest httpx jinja2 pyyaml && pytest`
+Tests: `pip install -r requirements-dev.txt && pytest`
 
 Scenarios are plain JSON, see `examples/sandbox/`.
 
