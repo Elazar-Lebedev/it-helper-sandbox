@@ -3,5 +3,5 @@
 # top-level requirements.txt); these are only needed to *drive* it.
 Jinja2==3.1.4
 PyYAML==6.0.2
-typer==0.12.5
+typer==0.29.3
 click==8.1.7
