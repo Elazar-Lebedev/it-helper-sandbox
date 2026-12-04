@@ -700,7 +700,73 @@ class Sandbox:
                 if sv["clients"]:
                     alerts.append({"code": "clients_on_consumer", "device": sv["device"],
                                    "hosts": [c["host"] for c in clients if c["server"] == sv["device"]]})
+        # A router pool nobody can ask usually means the IP/range went onto the wrong port
+        # (classic: the pool sits on the port that faces the Internet, the PCs are on another).
+        pools = [(d, i) for d in self.net.devices.values() if d.kind == "router"
+                 for i in d.interfaces.values() if i.ip and self.net._find_pool(d, i)]
+        if pools and any(d.kind in ("host", "wifi-client") for d in self.net.devices.values()):
+            for d, i in pools:
+                pool = self.net._find_pool(d, i)
+                if any(l["pool"] == pool.name for l in d.dhcp_leases):
+                    continue   # someone already holds a lease from this pool: it is reachable
+                peer = self._cable_peer(d.name, i.name)
+                if peer is None:
+                    alerts.append({"code": "pool_no_link", "device": d.name, "iface": i.name})
+                elif not self._l2_hosts(d.name, i.name):
+                    alerts.append({"code": "pool_no_hosts", "device": d.name, "iface": i.name, "peer": peer})
         return {"clients": clients, "servers": servers, "alerts": alerts, "log": self.net.dhcp_log[-60:]}
+
+    def _cable_peer(self, name: str, iface: str) -> Optional[str]:
+        """The device at the other end of the cable on this interface, or None when unplugged."""
+        for c in self.cables:
+            if c["a"] == name and c["a_if"] == iface:
+                return c["b"]
+            if c["b"] == name and c["b_if"] == iface:
+                return c["a"]
+        return None
+
+    def _l2_hosts(self, name: str, iface: str) -> List[str]:
+        """Computers reachable from this interface at layer 2: across live cables through
+        switches/APs, stopping at routers. Used to tell 'the pool is on a port that has
+        no computers behind it'."""
+        hosts: List[str] = []
+        seen_dev, seen_if, stack = set(), set(), [(name, iface)]
+        while stack:
+            dn, ifn = stack.pop()
+            if (dn, ifn) in seen_if:
+                continue
+            seen_if.add((dn, ifn))
+            cab = next((c for c in self.cables
+                        if (c["a"] == dn and c["a_if"] == ifn) or (c["b"] == dn and c["b_if"] == ifn)), None)
+            if cab is None or not getattr(cab.get("_link"), "up", True):
+                continue
+            if cab["a"] == dn:
+                other, other_if = cab["b"], cab["b_if"]
+            else:
+                other, other_if = cab["a"], cab["a_if"]
+            if other in seen_dev:
+                continue
+            seen_dev.add(other)
+            d = self.net.devices.get(other)
+            if d is None:
+                continue
+            if d.kind in ("host", "wifi-client"):
+                hosts.append(d.name)
+            elif d.kind in ("switch", "poeswitch", "ap", "homerouter"):
+                # cross only inside the same L2 bridge: a home router's WAN port (vlan 999)
+                # is isolated from its LAN ports, VLAN-tagged ports from untagged ones
+                ovlan = getattr(d.get_interface(other_if), "vlan", None)
+                stack.extend((other, i.name) for i in d.interfaces.values()
+                             if i.name != other_if and getattr(i, "vlan", None) == ovlan)
+        # wireless clients associated to a reached AP are behind that port too
+        reached_aps = seen_dev & {d.name for d in self.net.devices.values() if d.kind == "ap"}
+        if reached_aps:
+            for d in self.net.devices.values():
+                if d.kind == "wifi-client" and d.name not in hosts:
+                    res = wireless.associate(self.net, d.name)
+                    if res.get("ok") and res.get("ap") in reached_aps:
+                        hosts.append(d.name)
+        return hosts
 
     def probe(self, host: str) -> dict:
         """Who answers a DHCP Discover from this host? (does not change the host)"""

@@ -47,11 +47,13 @@ const ICON = {
 const LABEL = new Proxy({}, { get: (_, k) => t("kind." + k) });
 let view = { z: 1, px: 0, py: 0 }, baseScale = 10, pan = null, ptrs = new Map(), pinch = null, dv = null, rep = null, topo = null, mode = "select", sel = null, selCable = null, cableType = localStorage.getItem("sbx-cable") || null, draft = null, pingSrc = null;
 let W = 60, H = 35, scale = 10, ox = 20, oy = 20, drag = null, menuOpen = false;
+let showPorts = localStorage.getItem("sbx-ports") !== "0";   // port-name labels at cable ends (on by default)
 const svgEl = (t, a = {}, p) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); if (p) p.appendChild(e); return e; };
 const X = (m) => ox + m * scale, Y = (m) => oy + m * scale;
 const dev = (n) => topo.devices.find((d) => d.name === n), pos = (n) => rep.devices.find((d) => d.name === n);
 const toM = (e) => { const r = $("plan").getBoundingClientRect(); return { x: Math.round(((e.clientX - r.left - ox) / scale) * 10) / 10, y: Math.round(((e.clientY - r.top - oy) / scale) * 10) / 10 }; };
 const plen = (pts) => pts.reduce((s, p, i) => i ? s + Math.hypot(p.x - pts[i - 1].x, p.y - pts[i - 1].y) : 0, 0);
+const shortIf = (n) => String(n || "").replace("GigabitEthernet", "Gi").replace("FastEthernet", "Fa");
 const toast = (t) => { const e = $("toast"); e.textContent = t; e.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => e.hidden = true, 4000); };
 const log = (t) => { $("out").textContent += t + "\n"; $("out").scrollTop = 1e9; };
 
@@ -72,6 +74,9 @@ function boot() {
   $("plan").addEventListener("pointermove", onMove); $("plan").addEventListener("pointerup", onUp); $("plan").addEventListener("contextmenu", (e) => { if (draft) { e.preventDefault(); cancelDraft(); } });
   window.addEventListener("resize", () => rep && draw());
   $("bPower").onclick = powerCycle; $("bProbe").onclick = probe;
+  $("bPorts").classList.toggle("on", showPorts);
+  $("bPorts").onclick = () => { showPorts = !showPorts; localStorage.setItem("sbx-ports", showPorts ? "1" : "0"); $("bPorts").classList.toggle("on", showPorts); if (rep) draw(); };
+  fetch("/api/version").then((r) => r.json()).then((v) => { $("ver").textContent = v.version; }).catch(() => {});
   $("lang").onchange = () => setLang($("lang").value);
   $("tbUndo").onclick = () => { if (draft) { draft.wp.pop(); draw(); } }; $("tbCancel").onclick = cancelDraft;
 }
@@ -84,7 +89,7 @@ async function load() { const spec = await api("GET", "/sandbox/examples/" + $("
 // ---------------------------------------------------------------- tooltips
 const TIPMAP = [["#modes [data-m=select]", "tip.mode.select"], ["#modes [data-m=cable]", "tip.mode.cable"], ["#modes [data-m=ping]", "tip.mode.ping"], ["#modes [data-m=dhcp]", "tip.mode.dhcp"],
   ["#lang", "tip.lang"], ["#scn", "tip.scn"], ["#load", "tip.load"], ["#cableBadge", "tip.badge"], ["#zin", "tip.zin"], ["#zout", "tip.zout"], ["#zfit", "tip.zfit"], ["#tbUndo", "tip.tbUndo"], ["#tbCancel", "tip.tbCancel"],
-  ["#bAudit", "tip.bAudit"], ["#bPower", "tip.bPower"], ["#bProbe", "tip.bProbe"], ["#cin", "tip.cin"], ["#deld", "tip.deld"], ["#delc", "tip.delc"], ["#ipi", "tip.ipi"], ["#ipa", "tip.ipa"], ["#ipp", "tip.ipp"], ["#ipset", "tip.ipset"],
+  ["#bAudit", "tip.bAudit"], ["#bPower", "tip.bPower"], ["#bProbe", "tip.bProbe"], ["#bPorts", "tip.bPorts"], ["#ver", "tip.ver"], ["#cin", "tip.cin"], ["#deld", "tip.deld"], ["#delc", "tip.delc"], ["#ipi", "tip.ipi"], ["#ipa", "tip.ipa"], ["#ipp", "tip.ipp"], ["#ipset", "tip.ipset"],
   ["#palette h4:first-child", "tip.pal"], ["#palette h4:nth-of-type(2)", "tip.cables"], ["#menu", "tip.menu"], ["#audit .mx", "tip.matrix"], ["#audit .lvl", "tip.level"],
   ["#audit td.leak", "tip.cell.leak"], ["#audit td.brk", "tip.cell.brk"], ["#audit td.okc", "tip.cell.okc"], ["#audit td.blk", "tip.cell.blk"], ["#audit td.self", "tip.cell.self"], ["#plan .node", "tip.node"], ["#plan .cab", "tip.cable"]];
 const CARDS = { "panel.selected": "tip.panel.selected", "panel.issues": "tip.panel.issues", "panel.audit": "tip.panel.audit", "panel.dhcp": "tip.panel.dhcp" };
@@ -166,7 +171,7 @@ async function refreshDhcp() { try { dv = await api("GET", "/sandbox/dhcp"); } c
 const srcText = (c) => c.source === "dhcp" ? t("src.dhcp", { server: c.server }) : c.source === "apipa" ? t("src.apipa") : c.source === "static" ? t("src.static") : t("src.none");
 function renderDhcp(tl) {
   const b = $("dhcp"); if (!dv) { b.textContent = t("dhcp.none"); return; } b.className = "";
-  const alert = (a) => t("alert." + a.code, { servers: (a.servers || []).join(", "), subnets: (a.subnets || []).join(", "), hosts: (a.hosts || []).join(", "), device: a.device });
+  const alert = (a) => t("alert." + a.code, { servers: (a.servers || []).join(", "), subnets: (a.subnets || []).join(", "), hosts: (a.hosts || []).join(", "), device: a.device, iface: shortIf(a.iface || ""), peer: a.peer || "" });
   let h = (dv.alerts || []).map((a) => `<div class="iss ${a.code === "consumer_router" || a.code === "multi_server" ? "warn" : "bad"}" data-tip="tip.alert.${a.code}">${esc(alert(a))}</div>`).join("");
   h += `<h4 style="margin-top:8px" data-tip="tip.dhcp.servers">${t("dhcp.servers")}</h4>` + dv.servers.map((s) => `<div class="kv"><b>${esc(s.device)}</b> ${s.ip} · ${t(s.consumer ? "srv.consumer" : "srv.router")} · ${t("srv.clients", { n: s.clients })}</div>`).join("");
   h += `<h4 style="margin-top:8px" data-tip="tip.dhcp.clients">${t("dhcp.clients")}</h4>` + dv.clients.map((c) => `<div class="kv ${c.source === "apipa" ? "amb" : ""}"><b>${esc(c.host)}</b> ${c.ip || "–"} · ${esc(srcText(c))}</div>`).join("");
@@ -174,7 +179,7 @@ function renderDhcp(tl) {
   b.innerHTML = h;
 }
 const esc = (x) => String(x ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-async function powerCycle() { try { const r = await api("POST", "/sandbox/power_cycle", {}); topo = r.topology; dv = r.dhcp; log(t("log.power", { n: r.timeline.length })); renderDhcp(r.timeline); inspect(); draw(); } catch (e) { toast(e.message); } }
+async function powerCycle() { try { const r = await api("POST", "/sandbox/power_cycle", {}); topo = r.topology; if (r.report) rep = r.report; dv = r.dhcp; log(t("log.power", { n: r.timeline.length })); renderDhcp(r.timeline); issues(); inspect(); draw(); } catch (e) { toast(e.message); } }
 async function probe() { if (!sel || !dev(sel) || dev(sel).kind !== "host") { toast(t("toast.pick_pc")); return; } try { const r = await api("POST", "/sandbox/dhcp/probe", { host: sel }); log(r.offers.length ? t("probe.title", { host: sel, offers: r.offers.map((o) => `${o.server_name} ${o.server_ip} → ${o.your_ip} (gw ${o.gateway}, ${o.delay_ms} ms)`).join("; ") }) : t("probe.none", { host: sel })); } catch (e) { toast(e.message); } }
 
 // ---------------------------------------------------------------- drawing
@@ -208,6 +213,16 @@ function draw() {
     if (d.poe) { const u = svgEl("text", { y: 43, class: "tip", "data-tip": "tip.poe.used", "pointer-events": "none", style: d.poe.ports.some((q) => q.state === "off") ? "fill:#f5b84b!important" : "fill:#7fe3b0!important" }, n); u.textContent = `${d.poe.allocated_w} / ${d.poe.budget_w} ${t("unit.w")}`; }
     const cl = dv && dv.clients.find((c) => c.host === d.name); if (cl) { const u = svgEl("text", { y: 43, class: "tip", "pointer-events": "none", style: cl.source === "apipa" ? "fill:#f5b84b!important" : "" }, n); u.textContent = cl.ip || "–"; }
     n.addEventListener("pointerdown", (e) => onNodeDown(e, d)); });
+  if (showPorts && baseScale * view.z >= 5) rep.cables.forEach((c) => {   // port names at both cable ends; hidden when zoomed far out
+    [[c.points[0], c.points[1], c.a_if], [c.points[c.points.length - 1], c.points[c.points.length - 2], c.b_if]].forEach(([p, q, ifn]) => {
+      if (!p || !q || !ifn) return;
+      const dx = X(q.x) - X(p.x), dy = Y(q.y) - Y(p.y), L = Math.hypot(dx, dy) || 1;
+      const down = dy / L > 0.35, dist = down ? 50 : 28;   // cables leaving downward start below the node: go past its name and IP
+      let lx = X(p.x) + (dx / L) * dist + (down ? (dx >= 0 ? 14 : -14) : 0), ly = Y(p.y) + (dy / L) * dist;
+      const t = svgEl("text", { x: lx, y: ly + 3, class: "plab", "text-anchor": "middle", "pointer-events": "none" }, g);
+      t.textContent = shortIf(ifn);
+    });
+  });
 }
 function midpoint(pts) { const half = plen(pts) / 2; let acc = 0; for (let i = 1; i < pts.length; i++) { const s = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y); if (acc + s >= half) { const f = (half - acc) / (s || 1); return { x: pts[i - 1].x + f * (pts[i].x - pts[i - 1].x), y: pts[i - 1].y + f * (pts[i].y - pts[i - 1].y) }; } acc += s; } return pts[0]; }
 
@@ -302,20 +317,22 @@ function inspect() {
     $("delc").onclick = () => { selCable = null; act("/sandbox/cable/delete", { device: c.a, interface: c.a_if }); }; return; }
   if (!sel || !dev(sel)) { b.className = "muted"; b.textContent = t("panel.none"); return; } b.className = "";
   const d = dev(sel), p = pos(sel), r = rep.devices.find((x) => x.name === d.name) || {}, ifs = Array.isArray(d.interfaces) ? d.interfaces : Object.values(d.interfaces || {});
-  const short = (n) => n.replace("GigabitEthernet", "Gi").replace("FastEthernet", "Fa");
+  const peers = {}; rep.cables.forEach((c) => { if (c.a === sel) peers[c.a_if] = c; if (c.b === sel) peers[c.b_if] = c; });
+  const peerOf = (ifn) => { const c = peers[ifn]; return c ? (c.a === sel ? c.b : c.a) : ""; };
   let props = `<div class="kv"><b>${t("insp.name")}</b><input id="rn" value="${esc(d.name)}" maxlength="24" data-tip="tip.rename"> <button class="btn" id="rnb" data-tip="tip.rename">${t("rename.btn")}</button></div><div class="kv"><b>${t("insp.type")}</b>${customLabel(r) || LABEL[r.kind || d.kind] || d.kind}</div><div class="kv"><b>${t("insp.pos")}</b>${p.x}, ${p.y}</div>` +
     (r.level ? `<div class="kv" data-tip="tip.insp.level"><b>${t("insp.level")}</b>${esc(r.level)}</div>` : "") + (r.os ? `<div class="kv" data-tip="tip.insp.os"><b>${t("insp.os")}</b>${esc(r.os)}</div>` : "");
   let net = "";
   if (r.kind === "homerouter") net += `<div class="kv"><b>LAN</b>${esc(r.dhcp.ip)}/${r.dhcp.prefix}</div>`;
-  else net += ifs.filter((i) => i.ip).map((i) => `<div class="kv"><b>${short(i.name)}</b>${i.ip}/${i.prefix}</div>`).join("");
+  else if (d.kind === "router") net += ifs.map((i) => { const peer = peerOf(i.name); return `<div class="kv"><b>${shortIf(i.name)}</b>${peer ? `→ ${esc(peer)} ` : `<span class="muted">${t("insp.nocable")}</span> `}${i.ip ? `${i.ip}/${i.prefix}` : `<span style="color:#f5b84b">${t("insp.noip")}</span>`}${peers[i.name] && !peers[i.name].ok ? ` <span style="color:#ff8d99">${t("insp.linkdown")}</span>` : ""}</div>`; }).join("");
+  else net += ifs.filter((i) => i.ip).map((i) => `<div class="kv"><b>${shortIf(i.name)}</b>${peerOf(i.name) ? `→ ${esc(peerOf(i.name))} ` : ""}${i.ip}/${i.prefix}</div>`).join("");
   if (r.kind === "host") net += `<div class="kv" data-tip="tip.addr.source"><b>${t("addr.source")}</b>${t("addr.src." + (r.addr_source || "static"))}</div><button class="btn" id="renew" data-tip="tip.renew">${t("btn.renew")}</button>`;
-  if (["host", "router", "homerouter"].includes(d.kind)) net += `<div style="margin-top:8px"><select id="ipi">${r.kind === "homerouter" ? `<option value="LAN1">LAN</option>` : ifs.map((i) => `<option>${i.name}</option>`).join("")}</select> <input id="ipa" placeholder="10.0.0.5"> /<input id="ipp" value="24" style="width:34px"> <button class="btn" id="ipset">${t("insp.setip")}</button></div>`;
+  if (["host", "router", "homerouter"].includes(d.kind)) net += `<div style="margin-top:8px"><select id="ipi">${r.kind === "homerouter" ? `<option value="LAN1">LAN</option>` : ifs.map((i) => `<option value="${i.name}">${i.name}${peerOf(i.name) ? " → " + esc(peerOf(i.name)) : " · " + t("insp.nocable")}</option>`).join("")}</select> <input id="ipa" placeholder="10.0.0.5"> /<input id="ipp" value="24" style="width:34px"> <button class="btn" id="ipset">${t("insp.setip")}</button></div>`;
   if (r.kind === "internet") net += `<div class="kv"><b>${t("inet.port")}</b>${esc(r.ip)}</div><div class="kv" data-tip="tip.inet.answers"><b>${t("inet.answers")}</b></div>` + Object.entries(r.answers || {}).map(([a, n]) => `<div class="kv small">${esc(a)} <span class="muted">${esc(n)}</span></div>`).join("");
   let dh = "";
   if (r.kind === "homerouter") { const q = r.dhcp;
     dh = `<label class="kv" data-tip="tip.dhcp.enable"><input type="checkbox" id="dh-en" ${q.enabled ? "checked" : ""}> ${t("dhcp.enable")}</label><div class="kv" data-tip="tip.dhcp.range"><b>${t("dhcp.range")}</b><input id="dh-a" value="${esc(q.start)}" size="15"> – <input id="dh-b" value="${esc(q.end)}" size="15"></div><button class="btn" id="dh-set">${t("dhcp.apply")}</button><div class="muted small">${t("dhcp.after_ip")}</div>`; }
   if (r.kind === "router") { const rows = r.dhcp_ifaces || [];
-    dh = rows.length ? `<div class="kv small" data-tip="tip.dhcp.status">` + rows.map((x) => `<div>${short(x.iface)} ${x.ip}/${x.prefix}: ${x.enabled ? `<span style="color:#7fe3b0">${t("dhcp.st.on")}${x.start ? ", " + x.start + " – " + x.end : ", " + t("dhcp.st.all")}</span>` : `<span style="color:#f5b84b">${t("dhcp.st.off")}</span>`}</div>`).join("") + `</div><div class="kv" data-tip="tip.dhcp.iface"><b>${t("dhcp.iface")}</b><select id="dh-if">${rows.map((x) => `<option value="${x.iface}">${short(x.iface)} ${x.ip}/${x.prefix}</option>`).join("")}</select></div><label class="kv" data-tip="tip.dhcp.enable"><input type="checkbox" id="dh-en"> ${t("dhcp.enable")}</label><div class="kv" data-tip="tip.dhcp.range"><b>${t("dhcp.range")}</b><input id="dh-a" size="15"> – <input id="dh-b" size="15"></div><div class="muted small">${t("dhcp.range_empty")}</div><button class="btn" id="dh-set">${t("dhcp.apply")}</button><div class="muted small">${t("dhcp.after_ip")}</div>` : `<div class="muted small">${t("dhcp.need_ip")}</div>`; }
+    dh = rows.length ? `<div class="kv small" data-tip="tip.dhcp.status">` + rows.map((x) => `<div>${shortIf(x.iface)}${peerOf(x.iface) ? " → " + esc(peerOf(x.iface)) : ""} ${x.ip}/${x.prefix}: ${x.enabled ? `<span style="color:#7fe3b0">${t("dhcp.st.on")}${x.start ? ", " + x.start + " – " + x.end : ", " + t("dhcp.st.all")}</span>` : `<span style="color:#f5b84b">${t("dhcp.st.off")}</span>`}</div>`).join("") + `</div><div class="kv" data-tip="tip.dhcp.iface"><b>${t("dhcp.iface")}</b><select id="dh-if">${rows.map((x) => `<option value="${x.iface}">${shortIf(x.iface)} ${x.ip}/${x.prefix}${peerOf(x.iface) ? " → " + esc(peerOf(x.iface)) : " · " + t("insp.nocable")}</option>`).join("")}</select></div><label class="kv" data-tip="tip.dhcp.enable"><input type="checkbox" id="dh-en"> ${t("dhcp.enable")}</label><div class="kv" data-tip="tip.dhcp.range"><b>${t("dhcp.range")}</b><input id="dh-a" size="15"> – <input id="dh-b" size="15"></div><div class="muted small">${t("dhcp.range_empty")}</div><button class="btn" id="dh-set">${t("dhcp.apply")}</button><div class="muted small">${t("dhcp.after_ip")}</div>` : `<div class="muted small">${t("dhcp.need_ip")}</div>`; }
   const pw = poeBlock(r), st = customBlock(r);
   b.innerHTML = sect("props", "sec.props", "tip.sec.props", props) + sect("net", "sec.net", "tip.sec.net", net) + sect("dhcpcfg", "sec.dhcp", "tip.sec.dhcp", dh) + sect("power", "sec.power", "tip.sec.power", pw) + sect("stack", "sec.stack", "tip.sec.stack", st, false) + `<button class="btn danger" id="deld">${t("insp.rmdev")}</button>`;
   if ($("pmode")) $("pmode").onclick = () => act("/sandbox/power", { device: sel, mode: $("pmode").dataset.to });

@@ -95,3 +95,7 @@ header #bSave,header #bOpen{background:#10283a;border:1px solid var(--line);colo
 .sec{border-top:1px solid #1b2a38;padding:2px 0}.sec:first-child{border-top:0}.sec>h5{margin:4px 0;font-size:11.5px;font-weight:600;color:#9fd3ff;cursor:pointer;user-select:none;display:flex;align-items:center}.sec.fold>.sb{display:none}.sec>.sb{padding:2px 0 6px 12px}
 .small{font-size:11.5px}.kv input,.kv select{background:#0b1620;border:1px solid var(--line);color:var(--tx);border-radius:5px;padding:2px 5px}
 .kv input#dh-a,.kv input#dh-b{width:104px}
+.plab{fill:#9fc4e8;font:10px "JetBrains Mono",monospace;paint-order:stroke;stroke:#101b26;stroke-width:3px}
+#ver{font-size:11px;color:var(--mu);margin-left:2px;font-weight:400}
+.tg{background:transparent;border:1px solid var(--line);color:var(--mu);border-radius:8px;padding:5px 10px;cursor:pointer}
+.tg.on{color:var(--tx);border-color:var(--ac)}

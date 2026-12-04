@@ -730,7 +730,8 @@ def sandbox_power_cycle(body: dict, x_workspace: str | None = Header(default=Non
             timeline = sb.power_cycle(body.get("devices") or None)
         except SandboxError as exc:
             return JSONResponse(status_code=400, content={"detail": str(exc), "code": exc.code, "params": exc.params})
-        return {"timeline": timeline, "dhcp": sb.dhcp_view(), "topology": w.topology()}
+        return {"timeline": timeline, "dhcp": sb.dhcp_view(), "topology": w.topology(),
+                "report": _sb(w).refresh()}
 
 
 @app.get("/api/sandbox/audit")
@@ -856,6 +857,13 @@ def sandbox_example(ex_id: str):
 def sandbox_page():
     from fastapi.responses import FileResponse
     return FileResponse(pathlib_static() / "sandbox" / "index.html")
+
+
+@app.get("/api/version")
+def build_version():
+    """The build version shown in the sandbox header (the milestone tag)."""
+    from .version import VERSION
+    return {"version": VERSION}
 
 
 @app.get("/api/sandbox/report")

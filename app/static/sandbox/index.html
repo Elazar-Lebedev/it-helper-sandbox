@@ -3,7 +3,7 @@
 <title>IT Helper Sandbox</title><link rel="stylesheet" href="/static/sandbox/sandbox.css"></head>
 <body>
 <header>
-  <div class="brand"><b>IT Helper Sandbox</b></div>
+  <div class="brand"><b>IT Helper Sandbox</b><span id="ver" data-tip="tip.ver"></span></div>
   <div class="mode" id="modes">
     <button class="on" data-m="select" data-i18n="mode.select"></button>
     <button data-m="cable" id="bCable" data-i18n="mode.cable"></button>
@@ -11,6 +11,7 @@
     <button data-m="dhcp" data-i18n="mode.dhcp"></button>
   </div>
   <button id="cableBadge" class="badge" hidden></button>
+  <button id="bPorts" class="tg" data-i18n="hdr.ports" data-tip="tip.bPorts"></button>
   <div class="scn"><button id="bSave" data-i18n="file.save" data-tip="tip.file.save"></button><button id="bOpen" data-i18n="file.open" data-tip="tip.file.open"></button><input type="file" id="openf" accept=".json,application/json" hidden><select id="lang" aria-label="Language"><option value="en">English</option><option value="ru">Русский</option></select><select id="scn"></select><button id="load" class="primary" data-i18n="load"></button></div>
 </header>
 <main>

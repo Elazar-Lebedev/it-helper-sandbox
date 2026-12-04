@@ -172,3 +172,33 @@ def test_router_switch_chain_other_orders():
     # change the range after the fact, then renew: new range is used for new clients
     sb.set_dhcp("R1", enabled=True, iface="GigabitEthernet0/1", start="192.168.50.200", end="192.168.50.210")
     assert sb.renew("PC2") and ip(sb, "PC2") == "192.168.50.200"
+
+
+def test_pool_on_internet_side_port_raises_alert_and_clears_when_moved():
+    sb = chain_net()
+    sb.set_ip("R1", "GigabitEthernet0/0", "192.168.0.254", 24)     # the port that faces INET1
+    sb.set_dhcp("R1", enabled=True, iface="GigabitEthernet0/0", start="192.168.0.11", end="192.168.0.253")
+    assert sb.renew("PC1") is None
+    codes = {(a["code"], a.get("iface")) for a in sb.dhcp_view()["alerts"]}
+    assert ("pool_no_hosts", "GigabitEthernet0/0") in codes
+    sb.set_ip("R1", "GigabitEthernet0/1", "192.168.50.1", 24)
+    sb.set_dhcp("R1", enabled=True, iface="GigabitEthernet0/1", start="192.168.50.10", end="192.168.50.20")
+    assert sb.renew("PC1") and ip(sb, "PC1").startswith("192.168.50.")
+    assert not [a for a in sb.dhcp_view()["alerts"] if a["code"] == "pool_no_hosts" and a["iface"].endswith("0/1")]
+
+
+def test_pool_on_unplugged_port_alert():
+    sb = chain_net()
+    sb.set_ip("R1", "GigabitEthernet0/2", "10.9.9.1", 24)
+    sb.set_dhcp("R1", enabled=True, iface="GigabitEthernet0/2")
+    assert any(a["code"] == "pool_no_link" for a in sb.dhcp_view()["alerts"])
+
+
+def test_power_cycle_api_returns_fresh_report_and_version():
+    from fastapi.testclient import TestClient
+    from app.main import app
+    c = TestClient(app); h = {"X-Workspace": "pc-report"}
+    c.post("/api/sandbox/load", json={"devices": [{"kind": "host", "name": "PC1", "x": 3, "y": 3}], "cables": []}, headers=h)
+    r = c.post("/api/sandbox/power_cycle", json={}, headers=h).json()
+    assert "report" in r and r["report"]["devices"]
+    assert c.get("/api/version").json()["version"]

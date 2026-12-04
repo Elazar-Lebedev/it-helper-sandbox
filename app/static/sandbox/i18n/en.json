@@ -368,5 +368,15 @@
  "dhcp.st.off": "DHCP off",
  "dhcp.st.all": "whole subnet",
  "dhcp.saved_off": "DHCP server turned off on this network.",
- "tip.dhcp.status": "DHCP state of each network of this router. A router has DHCP off until you turn it on."
+ "tip.dhcp.status": "DHCP state of each network of this router. A router has DHCP off until you turn it on.",
+ "hdr.ports": "Ports",
+ "tip.bPorts": "Show the port name at both ends of every cable (Gi0/1, Fa0/2). Labels hide when you zoom far out.",
+ "tip.ver": "Build version. Name it when you report a problem.",
+ "insp.nocable": "no cable",
+ "insp.noip": "no IP",
+ "insp.linkdown": "link down",
+ "alert.pool_no_hosts": "{device}: DHCP is on for {iface} (cable to {peer}), but there are no computers on that side to ask for an address. Put the IP and the range on the port that faces your PCs.",
+ "alert.pool_no_link": "{device}: DHCP is on for {iface}, but no cable is plugged into that port.",
+ "tip.alert.pool_no_hosts": "The DHCP range lives on a port whose cable leads where no computers are, so nobody can ask it for an address. Check which port the switch is plugged into and set the IP and range there.",
+ "tip.alert.pool_no_link": "The DHCP range is set on a port with no cable. Plug a cable in or move the IP and range to a port that has one."
 }

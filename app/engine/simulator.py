@@ -1317,7 +1317,10 @@ class Network:
                 continue
             self.offline = {d for d in self.devices if ready[d] > t}
             self.clock = t
+            before = len(self.dhcp_log)
             self.dhcp_request(n)
+            if len(self.dhcp_log) == before:   # nothing was sent (cable unplugged / link down)
+                continue
             rec = dict(self.dhcp_log[-1], attempt=attempt, boot=ready)
             rec.pop("boot")
             timeline.append(rec)
