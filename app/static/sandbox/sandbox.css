@@ -64,3 +64,8 @@ h4{margin:0 0 8px;font-size:11px;text-transform:uppercase;letter-spacing:.08em;c
 #dhcp{max-height:34vh;overflow:auto}
 #zoombar{position:absolute;right:12px;top:12px;display:flex;flex-direction:column;gap:6px;z-index:15}
 #zoombar button{width:40px;height:40px;border-radius:10px;border:1px solid var(--line);background:#10283aee;color:var(--tx);font-size:20px;cursor:pointer}
+
+.mx{overflow:auto;max-width:100%}.mx table{border-collapse:collapse;font-size:11px}.mx th{padding:2px 5px;color:var(--mut,#8aa)}
+.mx td{width:22px;height:22px;border:1px solid #1b3346;cursor:pointer}.mx td.self{background:#0b1a26;cursor:default}
+.mx td.okc{background:#1f7a4d}.mx td.blk{background:#142a3b}.mx td.leak{background:#c0392b}.mx td.brk{background:#c98a1a}
+.lg{display:inline-flex;align-items:center;gap:4px;margin:4px 10px 4px 0;font-size:11px}.lg i{width:9px;height:9px;border-radius:50%;display:inline-block}

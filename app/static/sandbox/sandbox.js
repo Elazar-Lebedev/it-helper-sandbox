@@ -6,7 +6,7 @@ const t = (k, v = {}) => String((DICT[k] ?? (EN && EN[k]) ?? k)).replace(/\{(\w+
 async function setLang(l) {
   EN = EN || await (await fetch("/static/sandbox/i18n/en.json")).json();
   DICT = l === "en" ? EN : await (await fetch(`/static/sandbox/i18n/${l}.json`)).json(); LANG = l; localStorage.setItem("sbx-lang", l); document.documentElement.lang = l;
-  $("lang").value = l; applyStatic(); setLegend(); badge(); hint(); if (rep) { draw(); issues(); inspect(); }
+  $("lang").value = l; applyStatic(); setLegend(); badge(); hint(); if (rep) { draw(); issues(); inspect(); renderAudit(); }
 }
 function applyStatic() {
   document.querySelectorAll("[data-i18n]").forEach((e) => e.textContent = t(e.dataset.i18n));
@@ -46,7 +46,7 @@ function boot() {
   document.querySelectorAll("#modes button").forEach((b) => b.onclick = () => { if (b.dataset.m === "cable" && !cableType) { $("modal").hidden = false; return; } setMode(b.dataset.m); });
   $("cform").onsubmit = async (e) => { e.preventDefault(); const c = $("cin").value; $("cin").value = ""; if (!sel) return; try { const r = await api("POST", "/cli", { device: sel, command: c }); log(`${$("prompt").textContent}${c}\n${r.output}`); $("prompt").textContent = r.prompt; } catch (x) { toast(x.message); } };
   window.addEventListener("keydown", (e) => { if (e.key === "Escape") { cancelDraft(); closeMenu(); $("modal").hidden = true; } if ((e.key === "Backspace" || e.key === "Delete") && draft && document.activeElement.tagName !== "INPUT") { draft.wp.pop(); draw(); } });
-  $("plan").addEventListener("pointerdown", (e) => ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }), true); $("plan").addEventListener("pointercancel", (e) => { ptrs.delete(e.pointerId); pinch = null; }); $("plan").addEventListener("wheel", (e) => { e.preventDefault(); zoomAt(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX, e.clientY); }, { passive: false }); $("zin").onclick = () => { const r = $("plan").getBoundingClientRect(); zoomAt(1.3, r.left + r.width / 2, r.top + r.height / 2); }; $("zout").onclick = () => { const r = $("plan").getBoundingClientRect(); zoomAt(1 / 1.3, r.left + r.width / 2, r.top + r.height / 2); }; $("zfit").onclick = fitView;
+  $("plan").addEventListener("pointerdown", (e) => ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }), true); $("plan").addEventListener("pointercancel", (e) => { ptrs.delete(e.pointerId); pinch = null; }); $("plan").addEventListener("wheel", (e) => { e.preventDefault(); zoomAt(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX, e.clientY); }, { passive: false }); $("bAudit").onclick = runAudit; $("zin").onclick = () => { const r = $("plan").getBoundingClientRect(); zoomAt(1.3, r.left + r.width / 2, r.top + r.height / 2); }; $("zout").onclick = () => { const r = $("plan").getBoundingClientRect(); zoomAt(1 / 1.3, r.left + r.width / 2, r.top + r.height / 2); }; $("zfit").onclick = fitView;
   $("plan").addEventListener("pointermove", onMove); $("plan").addEventListener("pointerup", onUp); $("plan").addEventListener("contextmenu", (e) => { if (draft) { e.preventDefault(); cancelDraft(); } });
   window.addEventListener("resize", () => rep && draw());
   $("bPower").onclick = powerCycle; $("bProbe").onclick = probe;
@@ -59,9 +59,42 @@ function badge() { const b = $("cableBadge"); b.hidden = !cableType; if (cableTy
 function hint() { $("hint").textContent = !rep ? t("hint.load") : mode === "cable" ? (draft ? t("hint.cable.draft") : t("hint.cable", { name: cname(cableType) })) : mode === "ping" ? (pingSrc ? t("hint.ping.dst", { src: pingSrc }) : t("hint.ping")) : t("hint." + mode); $("touchbar").hidden = !(draft && mode === "cable"); }
 
 async function load() { const spec = await api("GET", "/sandbox/examples/" + $("scn").value); view = { z: 1, px: 0, py: 0 }; apply(await api("POST", "/sandbox/load", spec)); sel = selCable = null; $("out").textContent = ""; setMode("select"); }
-function apply(r) { topo = r.topology; rep = r.report; W = rep.floorplan.width_m || 60; H = rep.floorplan.height_m || 35; draw(); issues(); inspect(); hint(); refreshDhcp(); }
+const LVC = ["#4fc3f7", "#81c784", "#ffb74d", "#ba68c8", "#e57373", "#f06292", "#a1887f"], lvlColor = (l) => LVC[[...String(l)].reduce((a, c) => a + c.charCodeAt(0), 0) % LVC.length];
+function apply(r) { av = null; topo = r.topology; rep = r.report; W = rep.floorplan.width_m || 60; H = rep.floorplan.height_m || 35; draw(); issues(); inspect(); hint(); refreshDhcp(); }
 async function act(p, b) { try { apply(await api("POST", p, b)); return true; } catch (e) { toast(e.message); return false; } }
 
+let av = null, acell = null;
+async function runAudit() { try { av = await api("GET", "/sandbox/audit"); acell = null; } catch (e) { toast(e.message); return; } renderAudit(); }
+function renderAudit() {
+  const b = $("audit"); if (!av) { b.textContent = t("audit.none"); return; } b.className = "";
+  const find = (f) => t("find." + f.code, { device: f.device, port: f.port || "", vlan: f.vlan, peer: f.peer || "", switch: f.switch || "", subnet: f.subnet || "", v1: (f.vlans || [])[0], v2: (f.vlans || [])[1] });
+  let h = `<div class="kv">${esc(t("audit.summary", av.summary))}</div>`;
+  h += [...new Set(av.hosts.map((x) => x.level).filter(Boolean))].map((l) => `<span class="lg"><i style="background:${lvlColor(l)}"></i>${esc(l)}</span>`).join("");
+  if (!av.leaks.length && !av.broken.length) h += `<div class="iss ok">${esc(t("audit.clean"))}</div>`;
+  if (av.leaks.length) h += `<h4 style="margin-top:8px">${t("audit.leaks")}</h4>` + av.leaks.map((l) => `<div class="iss bad">${esc(l.src)} → ${esc(l.dst)}: ${esc(l.open.join(", "))}</div>`).join("");
+  if (av.broken.length) h += `<h4 style="margin-top:8px">${t("audit.broken")}</h4>` + av.broken.map((l) => `<div class="iss warn">${esc(l.src)} → ${esc(l.dst)}: ${esc(l.blocked.join(", "))}</div>`).join("");
+  if (av.findings.length) h += `<h4 style="margin-top:8px">${t("audit.findings")}</h4>` + av.findings.map((f) => `<div class="iss ${f.severity === "bad" ? "bad" : "warn"}">${esc(find(f))}</div>`).join("");
+  const hs = av.hosts, key = {}; av.cells.forEach((c) => key[c.src + ">" + c.dst] = c);
+  const isLeak = (s, d) => av.leaks.some((l) => l.src === s && l.dst === d), isBr = (s, d) => av.broken.some((l) => l.src === s && l.dst === d);
+  h += `<h4 style="margin-top:8px">${t("audit.matrix")}</h4><div class="mx"><table><tr><th></th>${hs.map((x) => `<th>${esc(x.name)}</th>`).join("")}</tr>` + hs.map((s) => `<tr><th>${esc(s.name)}</th>` + hs.map((d) => {
+    if (s === d) return `<td class="self"></td>`; const c = key[s.name + ">" + d.name];
+    const cls = isLeak(s.name, d.name) ? "leak" : isBr(s.name, d.name) ? "brk" : c.reach ? "okc" : "blk";
+    return `<td class="${cls}" data-s="${esc(s.name)}" data-d="${esc(d.name)}"></td>`; }).join("") + `</tr>`).join("") + `</table></div><div class="muted">${t("audit.hint")}</div><div id="adetail"></div>`;
+  if (!(av.hosts.some((x) => x.level))) h += `<div class="muted">${t("audit.nopolicy")}</div>`;
+  b.innerHTML = h;
+  b.querySelectorAll("td[data-s]").forEach((td) => td.onclick = () => cellDetail(td.dataset.s, td.dataset.d));
+}
+function cellDetail(s, d) {
+  const c = av.cells.find((x) => x.src === s && x.dst === d); if (!c) return;
+  const leak = av.leaks.some((l) => l.src === s && l.dst === d), br = av.broken.some((l) => l.src === s && l.dst === d);
+  const state = leak ? t("cell.leak") : br ? t("cell.broken") : c.reach ? (c.policy === "deny" || c.policy === "any" ? t("cell.reach") : t("cell.ok")) : t("cell.blocked");
+  const ports = Object.entries(c.tcp).filter(([, v]) => v !== "blocked").map(([p, v]) => p + (v === "open" ? "" : " (closed)"));
+  let h = `<div class="kv"><b>${esc(t("cell.detail", { src: s, dst: d, state }))}</b></div>`;
+  h += `<div class="kv">${esc(c.icmp ? t("cell.icmp_yes") : t("cell.icmp_no"))}</div>`;
+  h += `<div class="kv">${esc(ports.length ? t("cell.reach_on", { ports: ports.join(", ") }) : t("cell.none"))}</div>`;
+  (c.why_blocked || []).forEach((w) => h += `<div class="kv">${esc(t("cell.blocked_at", { device: w.device, port: w.port, why: t("why." + w.why, { acl: w.acl || "", vlan: w.vlan || "", dst: w.dst || "" }) }))}</div>`);
+  $("adetail").innerHTML = h;
+}
 async function refreshDhcp() { try { dv = await api("GET", "/sandbox/dhcp"); } catch (_) { dv = null; } renderDhcp(); if (rep) draw(); }
 const srcText = (c) => c.source === "dhcp" ? t("src.dhcp", { server: c.server }) : c.source === "apipa" ? t("src.apipa") : c.source === "static" ? t("src.static") : t("src.none");
 function renderDhcp(tl) {
@@ -101,6 +134,7 @@ function draw() {
     if (draft.cur) { const t = svgEl("text", { x: X(draft.cur.x) + 12, y: Y(draft.cur.y) - 10, class: "tip", "pointer-events": "none", style: `fill:${col}!important;font-size:12px` }, g); t.textContent = `${len.toFixed(1)} m${over ? " (over limit)" : ""}`; } }
   rep.devices.forEach((d) => { const n = svgEl("g", { class: "node" + (sel === d.name ? " sel" : ""), transform: `translate(${X(d.x)},${Y(d.y)})`, style: mode === "select" ? "cursor:grab" : "cursor:pointer" }, g);
     svgEl("rect", { class: "box", x: -17, y: -17, width: 34, height: 34, rx: 8 }, n);
+    if (d.level) svgEl("circle", { cx: 15, cy: -15, r: 5, fill: lvlColor(d.level), stroke: "#0b1a26", "stroke-width": 1.5, "pointer-events": "none" }, n).appendChild(Object.assign(svgEl("title", {}), { textContent: d.level }));
     const i = svgEl("g", { transform: "translate(-12,-12)", fill: "none", stroke: "#7fc4ff", "stroke-width": 1.6, "stroke-linecap": "round", "stroke-linejoin": "round", "pointer-events": "none" }, n); i.innerHTML = ICON[d.kind] || ICON.host;
     const t = svgEl("text", { y: 31, "pointer-events": "none" }, n); t.textContent = d.name;
     const cl = dv && dv.clients.find((c) => c.host === d.name); if (cl) { const u = svgEl("text", { y: 43, class: "tip", "pointer-events": "none", style: cl.source === "apipa" ? "fill:#f5b84b!important" : "" }, n); u.textContent = cl.ip || "–"; }
@@ -186,13 +220,15 @@ function inspect() {
     $("delc").onclick = () => { selCable = null; act("/sandbox/cable/delete", { device: c.a, interface: c.a_if }); }; return; }
   if (!sel || !dev(sel)) { b.className = "muted"; b.textContent = t("panel.none"); return; } b.className = "";
   const d = dev(sel), p = pos(sel), ifs = Array.isArray(d.interfaces) ? d.interfaces : Object.values(d.interfaces || {});
-  b.innerHTML = `<div><b>${t("insp.name")}</b>${d.name}</div><div><b>${t("insp.type")}</b>${LABEL[d.kind] || d.kind}</div><div><b>${t("insp.pos")}</b>${p.x}, ${p.y}</div>` + ifs.filter((i) => i.ip).map((i) => `<div><b>${i.name.replace("GigabitEthernet", "Gi").replace("FastEthernet", "Fa")}</b>${i.ip}/${i.prefix}</div>`).join("") +
+  b.innerHTML = `<div><b>${t("insp.name")}</b>${d.name}</div><div><b>${t("insp.type")}</b>${LABEL[d.kind] || d.kind}</div><div><b>${t("insp.pos")}</b>${p.x}, ${p.y}</div>` + ((r) => (r && r.level ? `<div><b>${t("insp.level")}</b>${esc(r.level)}</div>` : "") + (r && r.os ? `<div><b>${t("insp.os")}</b>${esc(r.os)}</div>` : ""))(rep.devices.find((x) => x.name === d.name)) + ifs.filter((i) => i.ip).map((i) => `<div><b>${i.name.replace("GigabitEthernet", "Gi").replace("FastEthernet", "Fa")}</b>${i.ip}/${i.prefix}</div>`).join("") +
     (d.kind === "host" || d.kind === "router" ? `<div style="margin-top:8px"><select id="ipi">${ifs.map((i) => `<option>${i.name}</option>`).join("")}</select> <input id="ipa" placeholder="10.0.0.5"> /<input id="ipp" value="24" style="width:34px"> <button class="btn" id="ipset">${t("insp.setip")}</button></div>` : "") + `<button class="btn danger" id="deld">${t("insp.rmdev")}</button>`;
   $("deld").onclick = () => { const n = sel; sel = null; act("/sandbox/device/delete", { name: n }); };
   if ($("ipset")) $("ipset").onclick = () => act("/sandbox/ip", { device: sel, interface: $("ipi").value, ip: $("ipa").value, prefix: +$("ipp").value });
 }
 async function demo() {
   const d = QS.get("demo"); if (!d) return;
+  if (d === "audit") { await runAudit(); }
+  if (d === "audit2") { await runAudit(); cellDetail("XP-1", "INET"); $("audit").scrollIntoView(); }
   if (d === "power") { sel = "PC1"; await powerCycle(); }
   if (d === "probe") { sel = "PC1"; await probe(); }
   if (d === "dhcp") { dhcpResult("PC1", await api("POST", "/dhcp", { host: "PC1" })); sel = "PC1"; inspect(); draw(); }

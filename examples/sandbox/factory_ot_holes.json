@@ -11,7 +11,7 @@
    "kind": "switch",
    "ports": 12,
    "x": 30,
-   "y": 12,
+   "y": 15,
    "level": null,
    "config": [
     "vlan 10",
@@ -34,7 +34,7 @@
    "kind": "router",
    "ports": 4,
    "x": 30,
-   "y": 4,
+   "y": 3,
    "config": [
     "interface g0/0.10",
     "ip address 10.10.10.1 255.255.255.0",
