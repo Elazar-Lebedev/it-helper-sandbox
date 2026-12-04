@@ -186,7 +186,7 @@ function draw() {
     const i = svgEl("g", { transform: "translate(-12,-12)", fill: "none", stroke: "#7fc4ff", "stroke-width": 1.6, "stroke-linecap": "round", "stroke-linejoin": "round", "pointer-events": "none" }, n); i.innerHTML = ICON[d.kind] || ICON.host;
     if (d.power) { const on = d.power.state === "on", bb = svgEl("g", { class: "pbadge", "data-tip": "tip.poe.badge" }, n); svgEl("circle", { cx: -15, cy: -15, r: 6.5, fill: on ? "#1f9d63" : "#d9435a", stroke: "#0b1a26", "stroke-width": 1.5 }, bb); svgEl("path", { d: "M-14.5 -19.5l-3 5h2.6l-1 4.5 3.2-5.2h-2.6z", fill: "#fff", "pointer-events": "none" }, bb); }
     const t = svgEl("text", { y: 31, "pointer-events": "none" }, n); t.textContent = d.name;
-    if (d.poe) { const u = svgEl("text", { y: 43, class: "tip", "data-tip": "tip.poe.used", "pointer-events": "none", style: d.poe.ports.some((q) => q.state === "off") ? "fill:#f5b84b!important" : "fill:#7fe3b0!important" }, n); u.textContent = `${d.poe.allocated_w} / ${d.poe.budget_w} W`; }
+    if (d.poe) { const u = svgEl("text", { y: 43, class: "tip", "data-tip": "tip.poe.used", "pointer-events": "none", style: d.poe.ports.some((q) => q.state === "off") ? "fill:#f5b84b!important" : "fill:#7fe3b0!important" }, n); u.textContent = `${d.poe.allocated_w} / ${d.poe.budget_w} ${t("unit.w")}`; }
     const cl = dv && dv.clients.find((c) => c.host === d.name); if (cl) { const u = svgEl("text", { y: 43, class: "tip", "pointer-events": "none", style: cl.source === "apipa" ? "fill:#f5b84b!important" : "" }, n); u.textContent = cl.ip || "–"; }
     n.addEventListener("pointerdown", (e) => onNodeDown(e, d)); });
 }
@@ -271,7 +271,7 @@ function poeBlock(r) {
   else if (["ipcam", "ipphone", "ap"].includes(r.kind)) h += `<div data-tip="tip.poe.mode"><b>${t("insp.power")}</b>${t("poe.on.adapter")}</div><button class="btn" id="pmode" data-to="poe" data-tip="tip.poe.mode">${t("poe.use_poe")}</button>`;
   if (r.poe) { const q = r.poe, pc = Math.min(100, q.budget_w ? (100 * q.allocated_w) / q.budget_w : 100);
     h += `<div data-tip="tip.poe.bar"><b>${t("insp.poe")}</b>${t("poe.budget", { used: q.allocated_w, total: q.budget_w, free: q.free_w, draw: q.draw_w })}<div class="pbar"><i class="${q.free_w < 15 ? "hi" : ""}" style="width:${pc}%"></i></div></div>` +
-      q.ports.map((x) => `<div><b>${x.port.replace("FastEthernet", "Fa").replace("GigabitEthernet", "Gi")}</b>${esc(x.device)} ${x.class_w} W, ${x.state === "on" ? t("poe.port.on") : `<span style="color:#ff8d99">${t("poe.port.off")}</span>`}</div>`).join("") +
+      q.ports.map((x) => `<div><b>${x.port.replace("FastEthernet", "Fa").replace("GigabitEthernet", "Gi")}</b>${esc(x.device)} ${x.class_w} ${t("unit.w")}, ${x.state === "on" ? t("poe.port.on") : `<span style="color:#ff8d99">${t("poe.port.off")}</span>`}</div>`).join("") +
       `<div style="margin-top:6px"><input id="pbw" value="${q.budget_w}" data-tip="tip.poe.budget_in"> <button class="btn" id="pbset" data-tip="tip.poe.budget_in">${t("poe.set")}</button></div>`; }
   return h;
 }

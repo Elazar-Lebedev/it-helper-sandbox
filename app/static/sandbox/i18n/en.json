@@ -234,8 +234,8 @@
  "tip.kind.ipcam": "IP camera: a camera on the network. It usually has no power adapter and takes its power from a PoE switch through the same cable.",
  "tip.kind.ipphone": "IP phone: a desk phone on the network. It usually takes its power from a PoE switch through the same cable.",
  "insp.power": "Power",
- "insp.poe": "PoE budget",
- "insp.poeports": "PoE ports",
+ "insp.poe": "PoE",
+ "insp.poeports": "PoE",
  "poe.source.poe": "PoE (over the cable)",
  "poe.source.adapter": "Own adapter",
  "poe.on": "Powered by {src}",
@@ -263,5 +263,6 @@
  "err.bad_power": "Power must be PoE or own adapter.",
  "err.no_poe_device": "{device} cannot be powered over Ethernet.",
  "err.bad_budget": "PoE budget must be 0 to 2000 W.",
- "err.poe_source_kind": "{device} cannot supply PoE (only a switch can)."
+ "err.poe_source_kind": "{device} cannot supply PoE (only a switch can).",
+ "unit.w": "W"
 }

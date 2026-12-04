@@ -234,8 +234,8 @@
  "tip.kind.ipcam": "IP-камера: камера в сети. Обычно у неё нет блока питания, и она берёт питание от PoE-коммутатора по тому же кабелю.",
  "tip.kind.ipphone": "IP-телефон: настольный телефон в сети. Обычно берёт питание от PoE-коммутатора по тому же кабелю.",
  "insp.power": "Питание",
- "insp.poe": "Бюджет PoE",
- "insp.poeports": "PoE-порты",
+ "insp.poe": "PoE",
+ "insp.poeports": "PoE",
  "poe.source.poe": "PoE (по кабелю)",
  "poe.source.adapter": "Свой блок питания",
  "poe.on": "Питание от {src}",
@@ -263,5 +263,6 @@
  "err.bad_power": "Питание: PoE или свой блок питания.",
  "err.no_poe_device": "{device} нельзя питать по Ethernet.",
  "err.bad_budget": "Бюджет PoE: от 0 до 2000 Вт.",
- "err.poe_source_kind": "{device} не может подавать PoE (только коммутатор)."
+ "err.poe_source_kind": "{device} не может подавать PoE (только коммутатор).",
+ "unit.w": "Вт"
 }
