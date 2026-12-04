@@ -778,6 +778,20 @@ def sandbox_custom_check(body: dict):
         return JSONResponse(status_code=400, content={"detail": str(exc), "code": code, "params": getattr(exc, "params", {})})
 
 
+@app.post("/api/sandbox/rename")
+def sandbox_rename(body: dict, x_workspace: str | None = Header(default=None)):
+    """Rename a device that is already on the plan (name only)."""
+    return _sb_do(x_workspace, lambda sb: sb.rename_device(body["device"], body.get("name", "")))
+
+
+@app.post("/api/sandbox/dhcp_config")
+def sandbox_dhcp_config(body: dict, x_workspace: str | None = Header(default=None)):
+    """DHCP server settings: on/off and address range (home router), or one interface pool (router)."""
+    return _sb_do(x_workspace, lambda sb: sb.set_dhcp(
+        body["device"], body.get("enabled"), body.get("start", ""), body.get("end", ""),
+        body.get("interface", ""), body.get("gateway", ""), body.get("dns", "")))
+
+
 @app.post("/api/sandbox/power")
 def sandbox_power(body: dict, x_workspace: str | None = Header(default=None)):
     """PoE: set a device's power source ('poe' or 'adapter')."""

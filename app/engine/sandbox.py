@@ -8,6 +8,7 @@ sees it. The UI talks to it only through the HTTP API (``/api/sandbox/*``).
 
 from __future__ import annotations
 
+import ipaddress
 import math
 from typing import Dict, List, Optional, Tuple
 
@@ -24,7 +25,7 @@ CABLE_TYPES: Dict[str, dict] = {
 ROUTING_FACTOR = 1.3  # a JSON cable with no drawn route: straight line x 1.3
 DEFAULT_PORTS = {"switch": 8, "router": 3}
 PREFIX = {"host": "PC", "switch": "SW", "router": "R", "homerouter": "HOME", "ap": "AP", "wifi-client": "WIFI",
-          "poeswitch": "PSW", "ipcam": "CAM", "ipphone": "PHONE", "custom": "DEV"}
+          "poeswitch": "PSW", "internet": "INET", "ipcam": "CAM", "ipphone": "PHONE", "custom": "DEV"}
 
 # Power over Ethernet. class_w is what the switch reserves for the port (like a real
 # switch, it reserves by class, not by what the device really draws); draw_w is the
@@ -96,10 +97,21 @@ class Sandbox:
             dev = self.net.add_switch(name, d.get("ports", DEFAULT_PORTS["switch"]))
         elif kind == "router":
             dev = self.net.add_router(name, d.get("ports", DEFAULT_PORTS["router"]))
+        elif kind == "internet":
+            dev = self.net.add_internet(name)
+            if d.get("ip"):
+                dev.primary.set_ip(d["ip"], str(d.get("prefix", 24)))
+            if d.get("answers"):
+                dev.answers = dict(d["answers"])
         elif kind == "homerouter":
             dev = self.net.add_homerouter(name)
             dev.dhcp_enabled = bool(d.get("dhcp_enabled", True))  # consumer routers ship with DHCP ON
             dev.lan_ip = d.get("lan_ip", dev.lan_ip)
+            dev.lan_prefix = int(d.get("lan_prefix", dev.lan_prefix))
+            if d.get("dhcp_range"):
+                base = int(ipaddress.ip_network(f"{dev.lan_ip}/{dev.lan_prefix}", strict=False).network_address)
+                dev.pool_start = int(ipaddress.ip_address(d["dhcp_range"][0])) - base
+                dev.pool_end = int(ipaddress.ip_address(d["dhcp_range"][1])) - base
         elif kind == "ap":
             dev = self.net.add_ap(name, x, y)
             dev.band = d.get("band", "2.4")
@@ -155,7 +167,9 @@ class Sandbox:
                 i.dhcp_snoop_trust = True
         for pname, p in d.get("dhcp_pools", {}).items():
             dev.dhcp_pools[pname] = DhcpPool(name=pname, network=p["network"], prefix=p["prefix"],
-                                             gateway=p.get("gateway"), dns=p.get("dns"))
+                                             gateway=p.get("gateway"), dns=p.get("dns"),
+                                             range_start=(p.get("range") or [None, None])[0],
+                                             range_end=(p.get("range") or [None, None])[1])
         if d.get("dhcp_snooping") and kind == "switch":
             self.cli(name, "enable", "configure terminal", "ip dhcp snooping",
                      "ip dhcp snooping vlan 1", "end")
@@ -389,14 +403,107 @@ class Sandbox:
     def set_ip(self, name: str, iface: str, ip: str, prefix: int = 24, gateway: str = ""):
         dev = self.net.devices.get(name)
         i = dev.get_interface(iface) if dev else None
+        if i is None and dev is not None and dev.kind == "homerouter":
+            i = object()
         if i is None:
             raise SandboxError("no such interface", "no_interface")
         try:
-            i.set_ip(ip, str(prefix))
+            net = ipaddress.ip_network(f"{ip}/{prefix}", strict=False)
+            if dev.kind not in ("homerouter", "router"):
+                i.set_ip(ip, str(prefix))
         except Exception as exc:  # bad address
             raise SandboxError(f"bad address: {exc}", "bad_address")
+        if dev.kind == "homerouter":
+            if net.prefixlen > 30 or ipaddress.ip_address(ip) in (net.network_address, net.broadcast_address):
+                raise SandboxError("bad address", "bad_address")
+            dev.lan_ip, dev.lan_prefix = ip, int(prefix)
+            # keep the pool offsets when they still fit the new subnet, else fall back to a default range
+            if dev.pool_end >= net.num_addresses - 1 or dev.pool_start < 1:
+                dev.pool_start, dev.pool_end = ((100, 199) if net.num_addresses > 256
+                                                else (max(2, net.num_addresses // 2), net.num_addresses - 2))
+            dev.dhcp_leases.clear()
+        elif dev.kind == "router":
+            old = self.net._find_pool(dev, i) if i.ip else None
+            oldnet = i.network
+            i.set_ip(ip, str(prefix))
+            if old is not None:   # the DHCP pool of this interface follows the router's new address
+                if old.range_start:   # keep the range offsets when they fit the new subnet
+                    o1 = int(ipaddress.ip_address(old.range_start)) - int(oldnet.network_address)
+                    o2 = int(ipaddress.ip_address(old.range_end)) - int(oldnet.network_address)
+                    if 1 <= o1 <= o2 < net.num_addresses - 1:
+                        old.range_start = str(ipaddress.ip_address(int(net.network_address) + o1))
+                        old.range_end = str(ipaddress.ip_address(int(net.network_address) + o2))
+                    else:
+                        old.range_start = old.range_end = None
+                old.network, old.prefix = str(net.network_address), net.prefixlen
+                if old.gateway:
+                    old.gateway = ip
+                dev.dhcp_leases[:] = [l for l in dev.dhcp_leases if l["pool"] != old.name]
         if gateway and dev.kind == "host":
             dev.gateway = gateway
+        if dev.kind == "host":
+            dev.dhcp_enabled = False
+            dev.addr_source = "static"
+            dev.dhcp_lease = None
+
+    @staticmethod
+    def _hr_range(dev):
+        base = int(ipaddress.ip_network(f"{dev.lan_ip}/{dev.lan_prefix}", strict=False).network_address)
+        return str(ipaddress.ip_address(base + dev.pool_start)), str(ipaddress.ip_address(base + dev.pool_end))
+
+    def set_dhcp(self, name: str, enabled=None, start="", end="", iface="", gateway="", dns=""):
+        """Home router: DHCP on/off and address range. Router: DHCP pool on one interface."""
+        dev = self.net.devices.get(name)
+        if dev is None or dev.kind not in ("homerouter", "router"):
+            raise SandboxError("this device has no DHCP server", "no_dhcp_device", device=name)
+        def ipv(x):
+            try:
+                return ipaddress.ip_address(x)
+            except ValueError:
+                raise SandboxError(f"bad address {x}", "bad_address")
+        if dev.kind == "homerouter":
+            net = ipaddress.ip_network(f"{dev.lan_ip}/{dev.lan_prefix}", strict=False)
+            if start or end:
+                a, b = ipv(start), ipv(end)
+                if a not in net or b not in net or a in (net.network_address, net.broadcast_address) or b in (net.network_address, net.broadcast_address):
+                    raise SandboxError("range must be inside the router subnet", "range_outside", subnet=str(net))
+                if int(a) > int(b):
+                    raise SandboxError("range start is after its end", "range_order")
+                dev.pool_start, dev.pool_end = int(a) - int(net.network_address), int(b) - int(net.network_address)
+                dev.dhcp_leases[:] = [l for l in dev.dhcp_leases if int(a) <= int(ipaddress.ip_address(l["ip"])) <= int(b)]
+            if enabled is not None:
+                dev.dhcp_enabled = bool(enabled)
+            return
+        i = dev.get_interface(iface)
+        if i is None or not i.ip:
+            raise SandboxError("give the interface an IP address first", "no_iface_ip")
+        pool = self.net._find_pool(dev, i)
+        if enabled is False:
+            if pool is not None:
+                del dev.dhcp_pools[pool.name]
+                dev.dhcp_leases[:] = [l for l in dev.dhcp_leases if l["pool"] != pool.name]
+            return
+        if pool is None:
+            pname = "SB-" + iface.replace("GigabitEthernet", "Gi").replace("/", "-")
+            pool = DhcpPool(name=pname, network=str(i.network.network_address), prefix=i.network.prefixlen, gateway=i.ip)
+            dev.dhcp_pools[pname] = pool
+        if start or end:
+            a, b = ipv(start), ipv(end)
+            if a not in i.network or b not in i.network:
+                raise SandboxError("range must be inside the interface subnet", "range_outside", subnet=str(i.network))
+            if int(a) > int(b):
+                raise SandboxError("range start is after its end", "range_order")
+            pool.range_start, pool.range_end = str(a), str(b)
+        if gateway:
+            pool.gateway = str(ipv(gateway))
+        if dns:
+            pool.dns = str(ipv(dns))
+
+    def renew(self, host: str):
+        dev = self.net.devices.get(host)
+        if dev is None or dev.kind != "host":
+            raise SandboxError("pick a PC", "probe_failed")
+        return self.net.dhcp_request(host)
 
     def set_power(self, name: str, mode: str, class_w=None, draw_w=None):
         """Switch a device between PoE and its own adapter (or change its demand)."""
@@ -433,6 +540,39 @@ class Sandbox:
             self.remove_cable(c["a"], c["a_if"])
         del self.net.devices[name]
         self.pos.pop(name, None)
+
+    def rename_device(self, old: str, new: str):
+        """Change only the name of a device on the plan (cables, positions, policy follow)."""
+        new = (new or "").strip()
+        if old not in self.net.devices:
+            raise SandboxError("no such device", "no_device", device=old)
+        if not new or len(new) > 24 or any(ch.isspace() for ch in new) or any(ch in new for ch in '<>&"\'/\\'):
+            raise SandboxError("name: 1 to 24 characters, no spaces", "bad_name")
+        if new == old:
+            return
+        if new in self.net.devices:
+            raise SandboxError(f"device {new} already exists", "device_exists", device=new)
+        dev = self.net.devices[old]
+        self.net.devices = {(new if k == old else k): v for k, v in self.net.devices.items()}
+        dev.name = new
+        if getattr(dev, "hostname", None) == old:
+            dev.hostname = new
+        self.pos = {(new if k == old else k): v for k, v in self.pos.items()}
+        for c in self.cables:
+            if c["a"] == old:
+                c["a"] = new
+            if c["b"] == old:
+                c["b"] = new
+        if self.policy and old in self.policy.get("protected", []):
+            self.policy["protected"] = [new if n == old else n for n in self.policy["protected"]]
+        for rec in self.net.dhcp_log:
+            if rec.get("host") == old:
+                rec["host"] = new
+            if rec.get("chosen") == old:
+                rec["chosen"] = new
+            for o in rec.get("offers", []):
+                if o.get("server_name") == old:
+                    o["server_name"] = new
 
     # -------------------------------------------------------------- ports
     @staticmethod
@@ -630,6 +770,22 @@ class Sandbox:
             if dev.kind == "ap":
                 e["coverage_m"] = wireless.coverage_radius(dev)
                 e["band"] = dev.band
+            if dev.kind == "homerouter":
+                a, b = self._hr_range(dev)
+                e["dhcp"] = {"enabled": bool(dev.dhcp_enabled), "ip": dev.lan_ip, "prefix": dev.lan_prefix, "start": a, "end": b}
+            if dev.kind == "router":
+                rows = []
+                for n, i in dev.interfaces.items():
+                    if i.ip and i.parent is None:
+                        pool = self.net._find_pool(dev, i)
+                        rows.append({"iface": n, "ip": i.ip, "prefix": i.prefix, "enabled": pool is not None,
+                                     "start": (pool.range_start if pool else None), "end": (pool.range_end if pool else None)})
+                e["dhcp_ifaces"] = rows
+            if dev.kind == "host":
+                e["addr_source"] = dev.addr_source
+            if dev.kind == "internet":
+                e["ip"] = dev.primary.ip
+                e["answers"] = dict(dev.answers)
             placed.append(e)
         return {"devices": placed, "cables": cables, "wifi": wifi, "problems": self.problems,
                 "floorplan": self.floorplan}
@@ -652,6 +808,11 @@ class Sandbox:
             if dev.kind == "homerouter":
                 e["dhcp_enabled"] = bool(dev.dhcp_enabled)
                 e["lan_ip"] = dev.lan_ip
+                e["lan_prefix"] = dev.lan_prefix
+                e["dhcp_range"] = list(self._hr_range(dev))
+            if dev.kind == "internet":
+                e["ip"], e["prefix"] = dev.primary.ip, int(dev.primary.prefix or 24)
+                e["answers"] = dict(dev.answers)
             if dev.kind == "host":
                 e["dhcp"] = bool(dev.dhcp_enabled)
                 if not dev.dhcp_enabled and dev.primary.ip:
@@ -677,7 +838,8 @@ class Sandbox:
                 if src["ports"] is not None:
                     e["poe_ports"] = sorted(src["ports"])
             if getattr(dev, "dhcp_pools", None):
-                e["dhcp_pools"] = {n: {"network": p.network, "prefix": p.prefix, "gateway": p.gateway, "dns": p.dns}
+                e["dhcp_pools"] = {n: {"network": p.network, "prefix": p.prefix, "gateway": p.gateway, "dns": p.dns,
+                                       **({"range": [p.range_start, p.range_end]} if p.range_start else {})}
                                    for n, p in dev.dhcp_pools.items()}
             if dev.kind in ("switch", "router"):
                 lines = CLISession(dev, self.net)._running_config_lines()

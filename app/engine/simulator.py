@@ -30,6 +30,7 @@ from .models import (
     Router,
     Switch,
     HomeRouter,
+    Internet,
     WirelessClient,
     WirelessLANController,
 )
@@ -61,6 +62,14 @@ from .packet import (
 MAX_EVENTS = 2000
 
 
+_UNROUTABLE = [ipaddress.ip_network(n) for n in ("0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16")]
+
+
+def _not_routable(addr: str) -> bool:
+    a = ipaddress.ip_address(addr)
+    return any(a in n for n in _UNROUTABLE)
+
+
 class Network:
     def __init__(self) -> None:
         self.devices: Dict[str, Device] = {}
@@ -75,6 +84,9 @@ class Network:
     # ------------------------------------------------------------------ build
     def add_host(self, name: str) -> Host:
         return self._add(Host(name))
+
+    def add_internet(self, name: str) -> Internet:
+        return self._add(Internet(name))
 
     def add_switch(self, name: str, ports: int = 4) -> Switch:
         return self._add(Switch(name, ports))
@@ -588,6 +600,15 @@ class Network:
             self._host_dhcp(host, iface, ip.payload, capture, queue, ctx)
             return
         if frame.dst_mac != iface.mac:
+            return
+        if isinstance(host, Internet) and ip.dst_ip in host.answers and ip.dst_ip != iface.ip:
+            if getattr(ip.payload, "icmp_type", None) == ICMP_ECHO_REQUEST:
+                if _not_routable(ip.src_ip):
+                    ctx.setdefault("drops", []).append({"device": host.name, "port": iface.name, "why": "private_source", "src": ip.src_ip})
+                    return
+                reply = IpPacket(ip.dst_ip, ip.src_ip, PROTO_ICMP,
+                                 IcmpMessage(ICMP_ECHO_REPLY, ip.payload.identifier, ip.payload.sequence))
+                self._transmit(iface, Frame(iface.mac, frame.src_mac, reply, ETHERTYPE_IPV4), capture, queue, ctx)
             return
         if ip.dst_ip != iface.ip:
             return
@@ -1149,6 +1170,7 @@ class Network:
             return None
         lease.update(server=win["server_name"], server_ip=win["server_ip"], source="dhcp")
         host.addr_source = "dhcp"
+        host.dhcp_enabled = True
         record["result"] = "lease"
         record["ip"] = lease["ip"]
         return lease
@@ -1225,6 +1247,7 @@ class Network:
                 return
             net = ipaddress.ip_network(f"{hr.lan_ip}/{hr.lan_prefix}", strict=False)
             base = int(net.network_address)
+            hr.dhcp_leases[:] = [l for l in hr.dhcp_leases if ipaddress.ip_address(l["ip"]) in net]  # stale after an IP change
             mine = next((l["ip"] for l in hr.dhcp_leases if l["mac"] == msg.client_mac), None)
             if mine is None:
                 used = {l["ip"] for l in hr.dhcp_leases}
@@ -1242,9 +1265,22 @@ class Network:
                                 gateway=hr.lan_ip, dns=hr.lan_ip, prefix=hr.lan_prefix, server_name=hr.name)
             pkt = IpPacket(hr.lan_ip, mine, PROTO_UDP, reply, src_port=67, dst_port=68)
             self._transmit(iface, Frame(hr.lan_mac, msg.client_mac, pkt, ETHERTYPE_IPV4), capture, queue, ctx)
+        elif (frame.dst_mac == hr.lan_mac and ip.dst_ip != hr.lan_ip and getattr(msg, "icmp_type", None) == ICMP_ECHO_REQUEST
+              and self._homerouter_wan_answers(hr, ip.dst_ip)):
+            # built-in router + NAT: the request leaves through WAN, the answer comes back translated
+            rep = IpPacket(ip.dst_ip, ip.src_ip, PROTO_ICMP, IcmpMessage(ICMP_ECHO_REPLY, msg.identifier, msg.sequence))
+            self._transmit(iface, Frame(hr.lan_mac, frame.src_mac, rep, ETHERTYPE_IPV4), capture, queue, ctx)
         elif frame.dst_mac == hr.lan_mac and ip.dst_ip == hr.lan_ip and getattr(msg, "icmp_type", None) == ICMP_ECHO_REQUEST:
             rep = IpPacket(hr.lan_ip, ip.src_ip, PROTO_ICMP, IcmpMessage(ICMP_ECHO_REPLY, msg.identifier, msg.sequence))
             self._transmit(iface, Frame(hr.lan_mac, frame.src_mac, rep, ETHERTYPE_IPV4), capture, queue, ctx)
+
+    def _homerouter_wan_answers(self, hr: HomeRouter, dst_ip: str) -> bool:
+        wan = hr.interfaces.get("WAN")
+        peer = wan.peer() if wan is not None and wan.is_up else None
+        if peer is None or not peer.is_up:
+            return False
+        inet = peer.device
+        return isinstance(inet, Internet) and inet.name not in self.offline and dst_ip in inet.answers
 
     # ------------------------------------------------------------- power cycle
     def power_cycle(self, names: Optional[List[str]] = None, retries=(0, 16, 48, 112, 300)) -> List[dict]:
@@ -1301,10 +1337,13 @@ class Network:
         return None
 
     def _dhcp_allocate(self, rt: Router, pool, client_mac: str) -> Optional[str]:
+        net = ipaddress.ip_network(f"{pool.network}/{pool.prefix}", strict=False)
+        # a lease from before the router's address changed is stale: forget it
+        rt.dhcp_leases[:] = [l for l in rt.dhcp_leases
+                             if l["pool"] != pool.name or ipaddress.ip_address(l["ip"]) in net]
         for lease in rt.dhcp_leases:
             if lease["mac"] == client_mac and lease["pool"] == pool.name:
                 return lease["ip"]
-        net = ipaddress.ip_network(f"{pool.network}/{pool.prefix}", strict=False)
         taken = {lease["ip"] for lease in rt.dhcp_leases}
         taken |= rt.dhcp_excluded
         if pool.gateway:
@@ -1312,7 +1351,12 @@ class Network:
         for iface in rt.interfaces.values():
             if iface.ip:
                 taken.add(iface.ip)
-        for addr in net.hosts():
+        if pool.range_start and pool.range_end:
+            lo, hi = int(ipaddress.ip_address(pool.range_start)), int(ipaddress.ip_address(pool.range_end))
+            addrs = (ipaddress.ip_address(n) for n in range(lo, hi + 1) if ipaddress.ip_address(n) in net)
+        else:
+            addrs = net.hosts()
+        for addr in addrs:
             candidate = str(addr)
             if candidate not in taken:
                 rt.dhcp_leases.append({"ip": candidate, "mac": client_mac, "pool": pool.name})

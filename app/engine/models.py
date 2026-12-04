@@ -204,6 +204,27 @@ class Host(Device):
         return self.interfaces["eth0"]
 
 
+INTERNET_DEFAULT_ANSWERS = {
+    "8.8.8.8": "dns.google", "8.8.4.4": "dns.google", "1.1.1.1": "one.one.one.one", "1.0.0.1": "one.one.one.one",
+    "9.9.9.9": "dns.quad9.net", "208.67.222.222": "resolver1.opendns.com", "77.88.8.8": "dns.yandex.ru",
+    "142.250.74.14": "google.com", "93.184.216.34": "example.com"}
+
+
+class Internet(Host):
+    """A simulated Internet cloud: one port facing the provider. It answers ping for a small
+    built-in 'database' of well-known public addresses (8.8.8.8, 1.1.1.1 ...), like a very
+    short list of the real Internet. Private source addresses are dropped, as a provider does,
+    so a LAN needs NAT (a home router does it by itself) to be answered."""
+
+    kind = "internet"
+
+    def __init__(self, name: str):
+        super().__init__(name)
+        self.primary.set_ip("203.0.113.1", "24")
+        self.answers: Dict[str, str] = dict(INTERNET_DEFAULT_ANSWERS)
+        self.addr_source = "static"
+
+
 class Switch(Device):
     kind = "switch"
     boot_s = 45.0
@@ -425,3 +446,5 @@ class DhcpPool:
     # next host address to hand out within the pool
     _next: int = 0
     excluded: set = field(default_factory=set)
+    range_start: Optional[str] = None  # optional first/last address handed out (sandbox UI)
+    range_end: Optional[str] = None
