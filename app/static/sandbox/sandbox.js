@@ -59,6 +59,51 @@ function badge() { const b = $("cableBadge"); b.hidden = !cableType; if (cableTy
 function hint() { $("hint").textContent = !rep ? t("hint.load") : mode === "cable" ? (draft ? t("hint.cable.draft") : t("hint.cable", { name: cname(cableType) })) : mode === "ping" ? (pingSrc ? t("hint.ping.dst", { src: pingSrc }) : t("hint.ping")) : t("hint." + mode); $("touchbar").hidden = !(draft && mode === "cable"); }
 
 async function load() { const spec = await api("GET", "/sandbox/examples/" + $("scn").value); view = { z: 1, px: 0, py: 0 }; apply(await api("POST", "/sandbox/load", spec)); sel = selCable = null; $("out").textContent = ""; setMode("select"); }
+// ---------------------------------------------------------------- tooltips
+const TIPMAP = [["#modes [data-m=select]", "tip.mode.select"], ["#modes [data-m=cable]", "tip.mode.cable"], ["#modes [data-m=ping]", "tip.mode.ping"], ["#modes [data-m=dhcp]", "tip.mode.dhcp"],
+  ["#lang", "tip.lang"], ["#scn", "tip.scn"], ["#load", "tip.load"], ["#cableBadge", "tip.badge"], ["#zin", "tip.zin"], ["#zout", "tip.zout"], ["#zfit", "tip.zfit"], ["#tbUndo", "tip.tbUndo"], ["#tbCancel", "tip.tbCancel"],
+  ["#bAudit", "tip.bAudit"], ["#bPower", "tip.bPower"], ["#bProbe", "tip.bProbe"], ["#cin", "tip.cin"], ["#deld", "tip.deld"], ["#delc", "tip.delc"], ["#ipi", "tip.ipi"], ["#ipa", "tip.ipa"], ["#ipp", "tip.ipp"], ["#ipset", "tip.ipset"],
+  ["#palette h4:first-child", "tip.pal"], ["#palette h4:nth-of-type(2)", "tip.cables"], ["#menu", "tip.menu"], ["#audit .mx", "tip.matrix"], ["#audit .lvl", "tip.level"],
+  ["#audit td.leak", "tip.cell.leak"], ["#audit td.brk", "tip.cell.brk"], ["#audit td.okc", "tip.cell.okc"], ["#audit td.blk", "tip.cell.blk"], ["#audit td.self", "tip.cell.self"], ["#plan .node", "tip.node"], ["#plan .cab", "tip.cable"]];
+const CARDS = { "panel.selected": "tip.panel.selected", "panel.issues": "tip.panel.issues", "panel.audit": "tip.panel.audit", "panel.dhcp": "tip.panel.dhcp" };
+let tipEl = null, tipT = null, tipFor = null, tipLong = false;
+function annotateTips() {
+  TIPMAP.forEach(([s, k]) => document.querySelectorAll(s).forEach((e) => { if (!e.dataset.tip) e.dataset.tip = k; }));
+  document.querySelectorAll(".pal-i").forEach((e) => e.dataset.tip = "tip.kind." + e.dataset.k);
+  document.querySelectorAll(".ct").forEach((e) => e.dataset.tip = "tip.ct." + e.dataset.t);
+  const lg = [...document.querySelectorAll("#legend .lg")], keys = Object.keys(CT);
+  lg.forEach((e, i) => e.dataset.tip = i < keys.length ? "tip.ct." + keys[i] : "tip.legend.toolong");
+  document.querySelectorAll(".card > h4[data-i18n]").forEach((h) => {
+    const k = CARDS[h.dataset.i18n] || (h.dataset.i18n === "panel.console" ? "tip.panel.console" : null);
+    if (k && !h.querySelector(".qm")) { h.dataset.tip = k; const q = document.createElement("span"); q.className = "qm"; q.tabIndex = 0; q.setAttribute("role", "button"); q.textContent = "?"; q.dataset.tip = k; q.setAttribute("aria-label", t("tip.help")); h.appendChild(q); }
+  });
+  document.querySelectorAll("[data-tip]").forEach((e) => { if (!e.matches("button,input,select,a,textarea,[tabindex]") && !(e instanceof SVGElement)) e.tabIndex = 0; });
+}
+const tipText = (e) => e.dataset.tip ? t(e.dataset.tip) : "";
+function hideTip() { clearTimeout(tipT); tipT = null; tipFor = null; if (tipEl) tipEl.hidden = true; }
+function showTip(e) {
+  const s = tipText(e); if (!s || s === e.dataset.tip) return;
+  tipEl.textContent = s; tipEl.hidden = false; tipFor = e;
+  const r = e.getBoundingClientRect(), w = tipEl.offsetWidth, h = tipEl.offsetHeight, vw = innerWidth, vh = innerHeight;
+  let x = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), vw - w - 8), y = r.bottom + 8; if (y + h > vh - 8) y = Math.max(8, r.top - h - 8);
+  tipEl.style.left = x + "px"; tipEl.style.top = y + "px";
+}
+function initTips() {
+  tipEl = document.createElement("div"); tipEl.id = "tip"; tipEl.setAttribute("role", "tooltip"); tipEl.hidden = true; document.body.appendChild(tipEl);
+  let raf = 0; new MutationObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(annotateTips); }).observe(document.body, { childList: true, subtree: true });
+  annotateTips();
+  const find = (t_) => t_ && t_.closest ? t_.closest("[data-tip]") : null;
+  document.addEventListener("mouseover", (ev) => { const e = find(ev.target); if (e === tipFor) return; hideTip(); if (e && !drag && !draft) { tipFor = e; tipT = setTimeout(() => showTip(e), 600); } });
+  document.addEventListener("mouseout", (ev) => { if (!ev.relatedTarget || !find(ev.relatedTarget) || find(ev.relatedTarget) !== tipFor) hideTip(); });
+  document.addEventListener("focusin", (ev) => { const e = find(ev.target); if (e) { hideTip(); showTip(e); } });
+  document.addEventListener("focusout", hideTip);
+  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") hideTip(); });
+  document.addEventListener("scroll", hideTip, true);
+  document.addEventListener("click", (ev) => { if (tipLong) { tipLong = false; ev.stopPropagation(); ev.preventDefault(); return; } const q = ev.target.closest && ev.target.closest(".qm"); if (q) { tipFor === q ? hideTip() : (hideTip(), showTip(q)); } else if (tipEl && !tipEl.hidden) hideTip(); }, true);
+  let lp = null;  // touch: long press shows the hint
+  document.addEventListener("pointerdown", (ev) => { if (ev.pointerType !== "touch") return; const e = find(ev.target); clearTimeout(lp); if (e) lp = setTimeout(() => { if (!drag && !draft && !pan) { showTip(e); tipLong = true; setTimeout(() => tipLong = false, 800); } }, 600); }, true);
+  ["pointerup", "pointercancel", "pointermove"].forEach((n) => document.addEventListener(n, (ev) => { if (ev.pointerType === "touch") clearTimeout(lp); }, true));
+}
 const LVC = ["#4fc3f7", "#81c784", "#ffb74d", "#ba68c8", "#e57373", "#f06292", "#a1887f"], lvlColor = (l) => LVC[[...String(l)].reduce((a, c) => a + c.charCodeAt(0), 0) % LVC.length];
 function apply(r) { av = null; topo = r.topology; rep = r.report; W = rep.floorplan.width_m || 60; H = rep.floorplan.height_m || 35; draw(); issues(); inspect(); hint(); refreshDhcp(); }
 async function act(p, b) { try { apply(await api("POST", p, b)); return true; } catch (e) { toast(e.message); return false; } }
@@ -68,19 +113,19 @@ async function runAudit() { try { av = await api("GET", "/sandbox/audit"); acell
 function renderAudit() {
   const b = $("audit"); if (!av) { b.textContent = t("audit.none"); return; } b.className = "";
   const find = (f) => t("find." + f.code, { device: f.device, port: f.port || "", vlan: f.vlan, peer: f.peer || "", switch: f.switch || "", subnet: f.subnet || "", v1: (f.vlans || [])[0], v2: (f.vlans || [])[1] });
-  let h = `<div class="kv">${esc(t("audit.summary", av.summary))}</div>`;
-  h += [...new Set(av.hosts.map((x) => x.level).filter(Boolean))].map((l) => `<span class="lg"><i style="background:${lvlColor(l)}"></i>${esc(l)}</span>`).join("");
-  if (!av.leaks.length && !av.broken.length) h += `<div class="iss ok">${esc(t("audit.clean"))}</div>`;
-  if (av.leaks.length) h += `<h4 style="margin-top:8px">${t("audit.leaks")}</h4>` + av.leaks.map((l) => `<div class="iss bad">${esc(l.src)} → ${esc(l.dst)}: ${esc(l.open.join(", "))}</div>`).join("");
-  if (av.broken.length) h += `<h4 style="margin-top:8px">${t("audit.broken")}</h4>` + av.broken.map((l) => `<div class="iss warn">${esc(l.src)} → ${esc(l.dst)}: ${esc(l.blocked.join(", "))}</div>`).join("");
-  if (av.findings.length) h += `<h4 style="margin-top:8px">${t("audit.findings")}</h4>` + av.findings.map((f) => `<div class="iss ${f.severity === "bad" ? "bad" : "warn"}">${esc(find(f))}</div>`).join("");
+  let h = `<div class="kv" data-tip="tip.summary">${esc(t("audit.summary", av.summary))}</div>`;
+  h += [...new Set(av.hosts.map((x) => x.level).filter(Boolean))].map((l) => `<span class="lvl"><i style="background:${lvlColor(l)}"></i>${esc(l)}</span>`).join("");
+  if (!av.leaks.length && !av.broken.length) h += `<div class="iss ok" data-tip="tip.ok">${esc(t("audit.clean"))}</div>`;
+  if (av.leaks.length) h += `<h4 style="margin-top:8px">${t("audit.leaks")}</h4>` + av.leaks.map((l) => `<div class="iss bad" data-tip="tip.leak">${esc(l.src)} → ${esc(l.dst)}: ${esc(l.open.join(", "))}</div>`).join("");
+  if (av.broken.length) h += `<h4 style="margin-top:8px">${t("audit.broken")}</h4>` + av.broken.map((l) => `<div class="iss warn" data-tip="tip.broken">${esc(l.src)} → ${esc(l.dst)}: ${esc(l.blocked.join(", "))}</div>`).join("");
+  if (av.findings.length) h += `<h4 style="margin-top:8px">${t("audit.findings")}</h4>` + av.findings.map((f) => `<div class="iss ${f.severity === "bad" ? "bad" : "warn"}" data-tip="tip.find.${f.code}">${esc(find(f))}</div>`).join("");
   const hs = av.hosts, key = {}; av.cells.forEach((c) => key[c.src + ">" + c.dst] = c);
   const isLeak = (s, d) => av.leaks.some((l) => l.src === s && l.dst === d), isBr = (s, d) => av.broken.some((l) => l.src === s && l.dst === d);
   h += `<h4 style="margin-top:8px">${t("audit.matrix")}</h4><div class="mx"><table><tr><th></th>${hs.map((x) => `<th>${esc(x.name)}</th>`).join("")}</tr>` + hs.map((s) => `<tr><th>${esc(s.name)}</th>` + hs.map((d) => {
     if (s === d) return `<td class="self"></td>`; const c = key[s.name + ">" + d.name];
     const cls = isLeak(s.name, d.name) ? "leak" : isBr(s.name, d.name) ? "brk" : c.reach ? "okc" : "blk";
     return `<td class="${cls}" data-s="${esc(s.name)}" data-d="${esc(d.name)}"></td>`; }).join("") + `</tr>`).join("") + `</table></div><div class="muted">${t("audit.hint")}</div><div id="adetail"></div>`;
-  if (!(av.hosts.some((x) => x.level))) h += `<div class="muted">${t("audit.nopolicy")}</div>`;
+  if (!(av.hosts.some((x) => x.level))) h += `<div class="muted" data-tip="tip.nopolicy">${t("audit.nopolicy")}</div>`;
   b.innerHTML = h;
   b.querySelectorAll("td[data-s]").forEach((td) => td.onclick = () => cellDetail(td.dataset.s, td.dataset.d));
 }
@@ -100,10 +145,10 @@ const srcText = (c) => c.source === "dhcp" ? t("src.dhcp", { server: c.server })
 function renderDhcp(tl) {
   const b = $("dhcp"); if (!dv) { b.textContent = t("dhcp.none"); return; } b.className = "";
   const alert = (a) => t("alert." + a.code, { servers: (a.servers || []).join(", "), subnets: (a.subnets || []).join(", "), hosts: (a.hosts || []).join(", "), device: a.device });
-  let h = (dv.alerts || []).map((a) => `<div class="iss ${a.code === "consumer_router" || a.code === "multi_server" ? "warn" : "bad"}">${esc(alert(a))}</div>`).join("");
-  h += `<h4 style="margin-top:8px">${t("dhcp.servers")}</h4>` + dv.servers.map((s) => `<div class="kv"><b>${esc(s.device)}</b> ${s.ip} · ${t(s.consumer ? "srv.consumer" : "srv.router")} · ${t("srv.clients", { n: s.clients })}</div>`).join("");
-  h += `<h4 style="margin-top:8px">${t("dhcp.clients")}</h4>` + dv.clients.map((c) => `<div class="kv ${c.source === "apipa" ? "amb" : ""}"><b>${esc(c.host)}</b> ${c.ip || "–"} · ${esc(srcText(c))}</div>`).join("");
-  if (tl) h += `<h4 style="margin-top:8px">${t("dhcp.timeline")}</h4>` + tl.map((r) => `<div class="kv tl"><b>${t("tl.attempt", { t: r.t, host: r.host, n: r.attempt })}</b> ${r.result === "apipa" ? t("tl.apipa", { ip: r.ip }) : t("tl.lease", { ip: r.ip, server: r.chosen })}${r.offers.length ? " · " + t("tl.offers", { offers: r.offers.map((o) => `${o.server_name} ${o.delay_ms} ms`).join(", ") }) : ""}</div>`).join("");
+  let h = (dv.alerts || []).map((a) => `<div class="iss ${a.code === "consumer_router" || a.code === "multi_server" ? "warn" : "bad"}" data-tip="tip.alert.${a.code}">${esc(alert(a))}</div>`).join("");
+  h += `<h4 style="margin-top:8px" data-tip="tip.dhcp.servers">${t("dhcp.servers")}</h4>` + dv.servers.map((s) => `<div class="kv"><b>${esc(s.device)}</b> ${s.ip} · ${t(s.consumer ? "srv.consumer" : "srv.router")} · ${t("srv.clients", { n: s.clients })}</div>`).join("");
+  h += `<h4 style="margin-top:8px" data-tip="tip.dhcp.clients">${t("dhcp.clients")}</h4>` + dv.clients.map((c) => `<div class="kv ${c.source === "apipa" ? "amb" : ""}"><b>${esc(c.host)}</b> ${c.ip || "–"} · ${esc(srcText(c))}</div>`).join("");
+  if (tl) h += `<h4 style="margin-top:8px" data-tip="tip.dhcp.timeline">${t("dhcp.timeline")}</h4>` + tl.map((r) => `<div class="kv tl"><b>${t("tl.attempt", { t: r.t, host: r.host, n: r.attempt })}</b> ${r.result === "apipa" ? t("tl.apipa", { ip: r.ip }) : t("tl.lease", { ip: r.ip, server: r.chosen })}${r.offers.length ? " · " + t("tl.offers", { offers: r.offers.map((o) => `${o.server_name} ${o.delay_ms} ms`).join(", ") }) : ""}</div>`).join("");
   b.innerHTML = h;
 }
 const esc = (x) => String(x ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -125,7 +170,7 @@ function draw() {
   rep.cables.forEach((c) => { const col = c.ok ? CT[c.type].c : "#ff5d6c", pts = c.points.map((q) => `${X(q.x)},${Y(q.y)}`).join(" ");
     const isSel = selCable && selCable.a === c.a && selCable.a_if === c.a_if;
     svgEl("polyline", { points: pts, fill: "none", stroke: col, "stroke-width": (c.medium === "fiber" ? 3.4 : 2.4) + (isSel ? 2 : 0), "stroke-dasharray": c.ok ? "" : "8 6", "stroke-linejoin": "round", "pointer-events": "none" }, g);
-    const hit = svgEl("polyline", { points: pts, fill: "none", stroke: "transparent", "stroke-width": 12, style: "cursor:pointer" }, g); hit.addEventListener("pointerdown", (e) => { e.stopPropagation(); if (mode === "select") { selCable = c; sel = null; inspect(); draw(); } });
+    const hit = svgEl("polyline", { class: "cab", points: pts, fill: "none", stroke: "transparent", "stroke-width": 12, style: "cursor:pointer" }, g); hit.addEventListener("pointerdown", (e) => { e.stopPropagation(); if (mode === "select") { selCable = c; sel = null; inspect(); draw(); } });
     c.route.forEach((w) => svgEl("circle", { cx: X(w.x), cy: Y(w.y), r: 3.5, fill: col, "pointer-events": "none" }, g));
     const mid = midpoint(c.points), t = svgEl("text", { x: X(mid.x), y: Y(mid.y) - 5, "text-anchor": "middle", class: "tip", "pointer-events": "none", style: c.ok ? "" : "fill:#ff8d99!important" }, g); t.textContent = `${c.length_m} m`; });
   if (draft) { const a = pos(draft.a), pts = [{ x: a.x, y: a.y }, ...draft.wp]; if (draft.cur) pts.push(draft.cur); const len = plen(pts), over = len > CT[cableType].max, col = over ? "#ff5d6c" : CT[cableType].c;
@@ -220,13 +265,14 @@ function inspect() {
     $("delc").onclick = () => { selCable = null; act("/sandbox/cable/delete", { device: c.a, interface: c.a_if }); }; return; }
   if (!sel || !dev(sel)) { b.className = "muted"; b.textContent = t("panel.none"); return; } b.className = "";
   const d = dev(sel), p = pos(sel), ifs = Array.isArray(d.interfaces) ? d.interfaces : Object.values(d.interfaces || {});
-  b.innerHTML = `<div><b>${t("insp.name")}</b>${d.name}</div><div><b>${t("insp.type")}</b>${LABEL[d.kind] || d.kind}</div><div><b>${t("insp.pos")}</b>${p.x}, ${p.y}</div>` + ((r) => (r && r.level ? `<div><b>${t("insp.level")}</b>${esc(r.level)}</div>` : "") + (r && r.os ? `<div><b>${t("insp.os")}</b>${esc(r.os)}</div>` : ""))(rep.devices.find((x) => x.name === d.name)) + ifs.filter((i) => i.ip).map((i) => `<div><b>${i.name.replace("GigabitEthernet", "Gi").replace("FastEthernet", "Fa")}</b>${i.ip}/${i.prefix}</div>`).join("") +
+  b.innerHTML = `<div><b>${t("insp.name")}</b>${d.name}</div><div><b>${t("insp.type")}</b>${LABEL[d.kind] || d.kind}</div><div><b>${t("insp.pos")}</b>${p.x}, ${p.y}</div>` + ((r) => (r && r.level ? `<div data-tip="tip.insp.level"><b>${t("insp.level")}</b>${esc(r.level)}</div>` : "") + (r && r.os ? `<div data-tip="tip.insp.os"><b>${t("insp.os")}</b>${esc(r.os)}</div>` : ""))(rep.devices.find((x) => x.name === d.name)) + ifs.filter((i) => i.ip).map((i) => `<div><b>${i.name.replace("GigabitEthernet", "Gi").replace("FastEthernet", "Fa")}</b>${i.ip}/${i.prefix}</div>`).join("") +
     (d.kind === "host" || d.kind === "router" ? `<div style="margin-top:8px"><select id="ipi">${ifs.map((i) => `<option>${i.name}</option>`).join("")}</select> <input id="ipa" placeholder="10.0.0.5"> /<input id="ipp" value="24" style="width:34px"> <button class="btn" id="ipset">${t("insp.setip")}</button></div>` : "") + `<button class="btn danger" id="deld">${t("insp.rmdev")}</button>`;
   $("deld").onclick = () => { const n = sel; sel = null; act("/sandbox/device/delete", { name: n }); };
   if ($("ipset")) $("ipset").onclick = () => act("/sandbox/ip", { device: sel, interface: $("ipi").value, ip: $("ipa").value, prefix: +$("ipp").value });
 }
 async function demo() {
   const d = QS.get("demo"); if (!d) return;
+  if (d === "tip") { if (QS.get("pre") === "audit") await runAudit(); await new Promise((r) => setTimeout(r, 300)); const e = document.querySelector(QS.get("sel")); if (e) showTip(e); }
   if (d === "audit") { await runAudit(); }
   if (d === "audit2") { await runAudit(); cellDetail("XP-1", "INET"); $("audit").scrollIntoView(); }
   if (d === "power") { sel = "PC1"; await powerCycle(); }
@@ -235,4 +281,4 @@ async function demo() {
   if (d === "menu") { cableType = "cat6"; setMode("cable"); badge(); const ports = await api("GET", "/sandbox/ports/SW1"), p = pos("SW1"); const r = $("plan").getBoundingClientRect(), st = $("stage").getBoundingClientRect(); draft = null; showMenu("SW1", ports, X(p.x) + r.left - st.left, Y(p.y) + r.top - st.top, () => {}); }
   if (d === "bend") { cableType = "cat6"; setMode("cable"); badge(); const a = pos("PC2"); draft = { a: "PC2", a_if: "eth0", wp: [{ x: 8, y: 30 }, { x: 40, y: 30 }, { x: 40, y: 16 }], cur: { x: 32, y: 14 } }; draw(); hint(); }
 }
-boot();
+boot(); initTips();
