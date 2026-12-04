@@ -47,8 +47,10 @@ from .packet import (
     ICMP_ECHO_REQUEST,
     ICMP_TIME_EXCEEDED,
     PROTO_ICMP,
+    PROTO_TCP,
     PROTO_UDP,
     ArpPacket,
+    TcpSegment,
     CaptureEntry,
     DhcpMessage,
     Frame,
@@ -67,6 +69,7 @@ class Network:
         self.rng = random.Random(7)  # DHCP answer jitter etc.; reseed for reproducible runs
         self.offline: set = set()  # devices that are powered off / still booting
         self.clock: float = 0.0  # simulated seconds (power cycles)
+        self.last_drops: List[dict] = []
         self.dhcp_log: List[dict] = []  # every DHCP exchange: offers seen, winner, result
 
     # ------------------------------------------------------------------ build
@@ -180,6 +183,34 @@ class Network:
             "capture": dissect_mod.capture_list(all_capture),
         }
 
+    def probe_tcp(self, src: str, dst_ip: str, port: int, fresh: bool = True) -> str:
+        """Send one TCP SYN. Returns 'open' (SYN-ACK), 'closed' (RST: reachable
+        but nothing listens) or 'blocked' (no answer: filtered or no path)."""
+        host = self.devices.get(src)
+        if not isinstance(host, Host) or host.primary.ip is None or src in self.offline:
+            return "blocked"
+        if fresh:
+            self.compute_spanning_tree()
+            self.compute_ospf()
+            bgp_mod.compute(self)
+            igp_mod.compute(self)
+        for d in self.devices.values():
+            if hasattr(d, "pending"):
+                d.pending.clear()
+        ctx = {"echo_replies": [], "step": [0]}
+        capture: List[CaptureEntry] = []
+        queue: deque = deque()
+        syn = IpPacket(src_ip=host.primary.ip, dst_ip=dst_ip, protocol=PROTO_TCP,
+                       payload=TcpSegment("SYN"), src_port=49152, dst_port=port)
+        self._host_send_ip(host, syn, capture, queue, ctx)
+        self._run(queue, capture, ctx)
+        self.last_capture = list(capture)
+        self.last_drops = ctx.get("drops", [])
+        for ip, sport, flags in ctx.get("tcp_replies", []):
+            if ip == dst_ip and sport == port:
+                return "open" if flags == "SYN-ACK" else "closed"
+        return "blocked"
+
     # ------------------------------------------------------------ traceroute
     def traceroute(self, src: str, dst_ip: str, max_hops: int = 15) -> dict:
         host = self.devices.get(src)
@@ -262,6 +293,16 @@ class Network:
             elif isinstance(device, Host):
                 self._host_process(device, iface, frame, capture, queue, ctx)
             elif isinstance(device, Router):
+                # 802.1Q: a tagged frame goes to the matching sub-interface; an
+                # unmatched tag is dropped (the router has no such VLAN).
+                if frame.vlan is not None:
+                    sub = next((i for i in device.interfaces.values()
+                                if i.parent is iface and i.encap_vlan == frame.vlan and i.enabled), None)
+                    if sub is None:
+                        continue
+                    frame = copy.copy(frame)
+                    frame.vlan = None
+                    iface = sub
                 self._router_process(device, iface, frame, capture, queue, ctx)
 
     def _transmit(
@@ -274,6 +315,10 @@ class Network:
     ) -> None:
         if not out_iface.is_up or out_iface.device.name in self.offline:
             return
+        if out_iface.parent is not None:  # sub-interface: tag and send out of the parent port
+            frame = copy.copy(frame)
+            frame.vlan = out_iface.encap_vlan
+            out_iface = out_iface.parent
         peer = out_iface.peer()
         if peer is None or not peer.is_up:
             return
@@ -330,6 +375,9 @@ class Network:
         # DHCP snooping / DAI / IP source guard happen before forwarding.
         if not self._snoop_inspect(sw, iface, frame, vlan):
             return
+        if iface.mode == "trunk" and iface.allowed_vlans is not None and vlan not in iface.allowed_vlans:
+            ctx.setdefault("drops", []).append({"device": sw.name, "port": iface.name, "why": "trunk_vlan", "vlan": vlan})
+            return  # VLAN not allowed on this trunk
         ingress = self._bundle_rep(sw, iface)
         sw.mac_table[(vlan, frame.src_mac)] = ingress.name
         if isinstance(sw, HomeRouter) and iface.name.startswith("LAN"):
@@ -339,7 +387,12 @@ class Network:
             if port is iface or not port.forwarding:
                 return False
             if port.mode == "trunk":
-                return True  # trunk carries all VLANs (simplified)
+                if port.allowed_vlans is None or vlan in port.allowed_vlans:
+                    return True
+                d = {"device": sw.name, "port": port.name, "why": "trunk_vlan", "vlan": vlan}
+                if d not in ctx.setdefault("drops", []):
+                    ctx["drops"].append(d)
+                return False
             return port.vlan == vlan
 
         def collapse(ports: List[Interface]) -> List[Interface]:
@@ -538,6 +591,15 @@ class Network:
             return
         if ip.dst_ip != iface.ip:
             return
+        if isinstance(ip.payload, TcpSegment):
+            if ip.payload.flags == "SYN":
+                flag = "SYN-ACK" if ip.dst_port in host.services else "RST"
+                self._host_send_ip(host, IpPacket(src_ip=iface.ip, dst_ip=ip.src_ip, protocol=PROTO_TCP,
+                                                  payload=TcpSegment(flag), src_port=ip.dst_port,
+                                                  dst_port=ip.src_port), capture, queue, ctx)
+            else:
+                ctx.setdefault("tcp_replies", []).append((ip.src_ip, ip.src_port, ip.payload.flags))
+            return
         if ip.payload.icmp_type == ICMP_ECHO_REQUEST:
             reply = IpPacket(
                 src_ip=iface.ip,
@@ -582,6 +644,7 @@ class Network:
             return
         # inbound access-list on the ingress interface
         if iface.acl_in and not self._acl_permit(rt, iface.acl_in, ip):
+            ctx.setdefault("drops", []).append({"device": rt.name, "port": iface.name, "why": "acl_in", "acl": iface.acl_in})
             return
         # NAT outside->inside: translate the destination before routing
         if iface.nat_role == "outside":
@@ -607,6 +670,7 @@ class Network:
             return
         route = self._route_lookup(rt, ip.dst_ip)
         if not route:
+            ctx.setdefault("drops", []).append({"device": rt.name, "port": iface.name, "why": "no_route", "dst": ip.dst_ip})
             return
         egress, next_hop = route
         # NAT inside->outside: translate the source as it leaves
@@ -614,9 +678,11 @@ class Network:
             ip = self._nat_outbound(rt, ip, egress)
         # outbound access-list on the egress interface
         if egress.acl_out and not self._acl_permit(rt, egress.acl_out, ip):
+            ctx.setdefault("drops", []).append({"device": rt.name, "port": egress.name, "why": "acl_out", "acl": egress.acl_out})
             return
         # Zone-based firewall (stateful) between ingress and egress zones.
         if not self._zone_permit(rt, iface, egress, ip):
+            ctx.setdefault("drops", []).append({"device": rt.name, "port": egress.name, "why": "firewall_zone"})
             return
         # IPS/IDS signature inspection.
         if not self._ips_inspect(rt, ip):

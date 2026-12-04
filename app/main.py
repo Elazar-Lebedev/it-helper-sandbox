@@ -733,6 +733,25 @@ def sandbox_power_cycle(body: dict, x_workspace: str | None = Header(default=Non
         return {"timeline": timeline, "dhcp": sb.dhcp_view(), "topology": w.topology()}
 
 
+@app.get("/api/sandbox/audit")
+def sandbox_audit(x_workspace: str | None = Header(default=None)):
+    w = ws(x_workspace)
+    with w.lock:
+        return _sb(w).audit()
+
+
+@app.post("/api/sandbox/trace")
+def sandbox_trace(body: dict, x_workspace: str | None = Header(default=None)):
+    from .engine.sandbox import SandboxError
+    from fastapi.responses import JSONResponse
+    w = ws(x_workspace)
+    with w.lock:
+        try:
+            return _sb(w).trace(body["src"], body["dst"], body.get("port"))
+        except SandboxError as exc:
+            return JSONResponse(status_code=400, content={"detail": str(exc), "code": exc.code, "params": exc.params})
+
+
 @app.post("/api/sandbox/ip")
 def sandbox_set_ip(body: dict, x_workspace: str | None = Header(default=None)):
     return _sb_do(x_workspace, lambda sb: sb.set_ip(

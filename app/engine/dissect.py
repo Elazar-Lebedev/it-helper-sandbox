@@ -30,6 +30,7 @@ from .packet import (
     PROTO_ICMP,
     PROTO_UDP,
     ArpPacket,
+    TcpSegment,
     CaptureEntry,
     DhcpMessage,
     IcmpMessage,
@@ -142,6 +143,17 @@ def _layers(entry: CaptureEntry, total: int) -> List[dict]:
                     ["Code", "0"],
                     ["Identifier", f"{inner.identifier} (0x{inner.identifier:04x})"],
                     ["Sequence Number", str(inner.sequence)],
+                ],
+                "range": [off, total],
+            })
+        elif isinstance(inner, TcpSegment):
+            protocols.append("tcp")
+            layers.append({
+                "name": "Transmission Control Protocol",
+                "fields": [
+                    ["Source Port", str(ip.src_port or 0)],
+                    ["Destination Port", str(ip.dst_port or 0)],
+                    ["Flags", inner.flags],
                 ],
                 "range": [off, total],
             })

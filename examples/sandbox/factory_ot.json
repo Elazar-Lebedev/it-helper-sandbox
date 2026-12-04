@@ -1,0 +1,307 @@
+{
+ "name": "Factory: segmented OT (clean)",
+ "floorplan": {
+  "width_m": 90,
+  "height_m": 40,
+  "walls": []
+ },
+ "devices": [
+  {
+   "name": "SW-CORE",
+   "kind": "switch",
+   "ports": 12,
+   "x": 30,
+   "y": 12,
+   "level": null,
+   "config": [
+    "vlan 10",
+    "vlan 20",
+    "vlan 30",
+    "vlan 40",
+    "interface fa0/0",
+    "switchport access vlan 10",
+    "interface fa0/1",
+    "switchport access vlan 20",
+    "interface fa0/2",
+    "switchport mode trunk",
+    "switchport trunk allowed vlan 10,20,30,40",
+    "interface fa0/3",
+    "switchport mode trunk",
+    "switchport trunk allowed vlan 30,40"
+   ]
+  },
+  {
+   "name": "R1",
+   "kind": "router",
+   "ports": 4,
+   "x": 30,
+   "y": 4,
+   "config": [
+    "interface g0/0.10",
+    "ip address 10.10.10.1 255.255.255.0",
+    "ip access-group OFFICE_IN in",
+    "interface g0/0.20",
+    "ip address 10.10.20.1 255.255.255.0",
+    "ip access-group DC_IN in",
+    "interface g0/0.30",
+    "ip address 10.10.30.1 255.255.255.0",
+    "ip access-group OT2_IN in",
+    "interface g0/0.40",
+    "ip address 10.10.40.1 255.255.255.0",
+    "ip access-group OT1_IN in",
+    "interface g0/1",
+    "ip address 203.0.113.1 255.255.255.0",
+    "ip access-group WAN_IN in",
+    "ip access-list extended OFFICE_IN",
+    "permit tcp any any established",
+    "permit icmp any any echo-reply",
+    "permit tcp 10.10.10.0 0.0.0.255 host 10.10.20.10 eq 445",
+    "permit tcp 10.10.10.0 0.0.0.255 host 10.10.20.10 eq 389",
+    "permit icmp 10.10.10.0 0.0.0.255 host 10.10.20.10 echo",
+    "permit ip 10.10.10.0 0.0.0.255 203.0.113.0 0.0.0.255",
+    "deny ip any any",
+    "ip access-list extended DC_IN",
+    "permit tcp any any established",
+    "permit icmp any any echo-reply",
+    "deny ip any any",
+    "ip access-list extended OT2_IN",
+    "permit tcp any any established",
+    "permit icmp any any echo-reply",
+    "permit tcp 10.10.30.0 0.0.0.255 10.10.40.0 0.0.0.255 eq 502",
+    "permit icmp 10.10.30.0 0.0.0.255 10.10.40.0 0.0.0.255 echo",
+    "permit tcp 10.10.30.0 0.0.0.255 host 10.10.20.10 eq 445",
+    "permit tcp 10.10.30.0 0.0.0.255 host 10.10.20.10 eq 389",
+    "permit icmp 10.10.30.0 0.0.0.255 host 10.10.20.10 echo",
+    "deny ip any any",
+    "ip access-list extended OT1_IN",
+    "permit tcp any any established",
+    "permit icmp any any echo-reply",
+    "permit tcp 10.10.40.0 0.0.0.255 host 10.10.20.10 eq 445",
+    "permit tcp 10.10.40.0 0.0.0.255 host 10.10.20.10 eq 389",
+    "permit icmp 10.10.40.0 0.0.0.255 host 10.10.20.10 echo",
+    "deny ip any any",
+    "ip access-list extended WAN_IN",
+    "permit tcp any any established",
+    "permit icmp any any echo-reply",
+    "deny ip any any"
+   ]
+  },
+  {
+   "name": "SW-OT",
+   "kind": "switch",
+   "ports": 12,
+   "x": 58,
+   "y": 22,
+   "config": [
+    "vlan 30",
+    "vlan 40",
+    "interface fa0/0",
+    "switchport mode trunk",
+    "switchport trunk allowed vlan 30,40",
+    "interface fa0/1",
+    "switchport access vlan 30",
+    "interface fa0/2",
+    "switchport access vlan 40",
+    "interface fa0/3",
+    "switchport access vlan 40",
+    "interface fa0/4",
+    "switchport access vlan 40",
+    "interface fa0/4",
+    "shutdown"
+   ]
+  },
+  {
+   "name": "PC-OFFICE",
+   "kind": "host",
+   "x": 8,
+   "y": 22,
+   "ip": "10.10.10.20",
+   "prefix": 24,
+   "gateway": "10.10.10.1",
+   "level": "office",
+   "os": "Windows 11"
+  },
+  {
+   "name": "DC1",
+   "kind": "host",
+   "x": 8,
+   "y": 8,
+   "ip": "10.10.20.10",
+   "prefix": 24,
+   "gateway": "10.10.20.1",
+   "level": "dc",
+   "os": "Windows Server 2019",
+   "services": [
+    53,
+    88,
+    389,
+    445
+   ]
+  },
+  {
+   "name": "HMI1",
+   "kind": "host",
+   "x": 48,
+   "y": 34,
+   "ip": "10.10.30.20",
+   "prefix": 24,
+   "gateway": "10.10.30.1",
+   "level": "ot2",
+   "os": "Windows 7",
+   "services": [
+    3389,
+    445
+   ]
+  },
+  {
+   "name": "XP-1",
+   "kind": "host",
+   "x": 62,
+   "y": 34,
+   "ip": "10.10.40.21",
+   "prefix": 24,
+   "gateway": "10.10.40.1",
+   "level": "ot1",
+   "os": "Windows XP",
+   "services": [
+    445,
+    502
+   ]
+  },
+  {
+   "name": "XP-2",
+   "kind": "host",
+   "x": 74,
+   "y": 34,
+   "ip": "10.10.40.22",
+   "prefix": 24,
+   "gateway": "10.10.40.1",
+   "level": "ot1",
+   "os": "Windows XP",
+   "services": [
+    445,
+    502
+   ]
+  },
+  {
+   "name": "INET",
+   "kind": "host",
+   "x": 54,
+   "y": 4,
+   "ip": "203.0.113.50",
+   "prefix": 24,
+   "gateway": "203.0.113.1",
+   "level": "internet",
+   "os": "Internet server",
+   "services": [
+    80,
+    443
+   ]
+  }
+ ],
+ "cables": [
+  {
+   "a": "PC-OFFICE",
+   "a_if": "eth0",
+   "b": "SW-CORE",
+   "b_if": "FastEthernet0/0"
+  },
+  {
+   "a": "DC1",
+   "a_if": "eth0",
+   "b": "SW-CORE",
+   "b_if": "FastEthernet0/1"
+  },
+  {
+   "a": "R1",
+   "a_if": "GigabitEthernet0/0",
+   "b": "SW-CORE",
+   "b_if": "FastEthernet0/2"
+  },
+  {
+   "a": "SW-CORE",
+   "a_if": "FastEthernet0/3",
+   "b": "SW-OT",
+   "b_if": "FastEthernet0/0"
+  },
+  {
+   "a": "R1",
+   "a_if": "GigabitEthernet0/1",
+   "b": "INET",
+   "b_if": "eth0"
+  },
+  {
+   "a": "HMI1",
+   "a_if": "eth0",
+   "b": "SW-OT",
+   "b_if": "FastEthernet0/1"
+  },
+  {
+   "a": "XP-1",
+   "a_if": "eth0",
+   "b": "SW-OT",
+   "b_if": "FastEthernet0/2"
+  },
+  {
+   "a": "XP-2",
+   "a_if": "eth0",
+   "b": "SW-OT",
+   "b_if": "FastEthernet0/3"
+  }
+ ],
+ "policy": {
+  "levels": [
+   "internet",
+   "office",
+   "dc",
+   "ot2",
+   "ot1"
+  ],
+  "protected": [
+   "ot1",
+   "ot2"
+  ],
+  "allow": [
+   {
+    "from": "office",
+    "to": "dc",
+    "ports": [
+     445,
+     389,
+     "icmp"
+    ]
+   },
+   {
+    "from": "office",
+    "to": "internet",
+    "ports": "any"
+   },
+   {
+    "from": "ot2",
+    "to": "ot1",
+    "ports": [
+     502,
+     "icmp"
+    ]
+   },
+   {
+    "from": "ot2",
+    "to": "dc",
+    "ports": [
+     445,
+     389,
+     "icmp"
+    ]
+   },
+   {
+    "from": "ot1",
+    "to": "dc",
+    "ports": [
+     445,
+     389,
+     "icmp"
+    ]
+   }
+  ]
+ }
+}

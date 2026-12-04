@@ -49,6 +49,7 @@ class SandboxError(ValueError):
 
 class Sandbox:
     def __init__(self, floorplan: Optional[dict] = None):
+        self.policy: Optional[dict] = None
         self.net = Network()
         self.pos: Dict[str, dict] = {}
         self.cables: List[dict] = []
@@ -104,7 +105,10 @@ class Sandbox:
             dev.fiber_ports = set()
         if "boot_s" in d:
             dev.boot_s = float(d["boot_s"])
+        dev.level = d.get("level")
+        dev.os = d.get("os")
         if kind == "host":
+            dev.services = set(int(p) for p in d.get("services", []))
             dev.dhcp_enabled = bool(d.get("dhcp", not d.get("ip")))
             dev.addr_source = "none" if dev.dhcp_enabled else "static"
             dev.primary.enabled = True
@@ -129,6 +133,43 @@ class Sandbox:
             self.cli(name, "enable", "configure terminal", "ip dhcp snooping",
                      "ip dhcp snooping vlan 1", "end")
         return dev
+
+    def config(self, name, lines):
+        """Run CLI configuration lines (as typed after 'configure terminal')."""
+        s = CLISession(self.net.devices[name], self.net)
+        s.execute("enable"); s.execute("configure terminal")
+        for line in lines:
+            if line.startswith(("interface", "router ", "ip access-list", "vlan")) and s.mode != "config":
+                s.execute("exit")
+            out = s.execute(line)
+            if isinstance(out, str) and out.startswith("%"):
+                self.problems.append({"device": name, "error": f"{line}: {out}"})
+        s.execute("end")
+
+    def trace(self, src: str, dst: str, port=None) -> dict:
+        """One real probe src -> dst (ICMP, or TCP when a port is given) with the path and the drop reason."""
+        for n in (src, dst):
+            if n not in self.net.devices or self.net.devices[n].kind != "host":
+                raise SandboxError("trace needs two hosts", "trace_hosts")
+        ip = self.net.devices[dst].primary.ip
+        if not ip:
+            raise SandboxError("destination has no address", "no_address", device=dst)
+        self.net.last_drops = []
+        if port in (None, "", "icmp"):
+            r = self.net.ping(src, ip)
+            result = "reply" if r.get("received") else "blocked"
+        else:
+            result = self.net.probe_tcp(src, ip, int(port))
+        path = []
+        for c in self.net.last_capture:
+            if not path or path[-1] != c.src_device:
+                path.append(c.src_device)
+        return {"src": src, "dst": dst, "dst_ip": ip, "port": port or "icmp", "result": result,
+                "path": path, "drops": self.net.last_drops[:3]}
+
+    def audit(self):
+        from . import audit as audit_mod
+        return audit_mod.run(self, self.policy)
 
     def cli(self, name, *cmds):
         s = CLISession(self.net.devices[name], self.net)
@@ -173,6 +214,8 @@ class Sandbox:
             raise SandboxError("no such device", "no_device")
         out = []
         for iname, i in dev.interfaces.items():
+            if i.parent is not None:
+                continue  # router sub-interface: not a cable port
             if dev.kind == "wifi-client":
                 continue  # radio, not a cable port
             if dev.kind == "homerouter" and iname == "WAN":
@@ -329,7 +372,8 @@ class Sandbox:
                          "rssi": res.get("rssi"), "error": res.get("error")})
         placed = []
         for dev in self.net.devices.values():
-            e = {"name": dev.name, "kind": dev.kind, **self.pos[dev.name]}
+            e = {"name": dev.name, "kind": dev.kind, **self.pos[dev.name],
+                 "level": getattr(dev, "level", None), "os": getattr(dev, "os", None)}
             if dev.kind == "ap":
                 e["coverage_m"] = wireless.coverage_radius(dev)
                 e["band"] = dev.band
@@ -342,6 +386,7 @@ class Sandbox:
     def from_spec(cls, spec: dict) -> "Sandbox":
         sb = cls(spec.get("floorplan"))
         sb.floorplan.setdefault("walls", [])
+        sb.policy = spec.get("policy")
         for d in spec.get("devices", []):
             try:
                 sb.add_device(d)
@@ -353,6 +398,9 @@ class Sandbox:
                              c.get("route"), c.get("length_m"))
             except (SandboxError, ValueError, KeyError) as exc:
                 sb.problems.append({"cable": f'{c.get("a")}-{c.get("b")}', "error": str(exc)})
+        for d in spec.get("devices", []):
+            if d.get("config") and d.get("name") in sb.net.devices:
+                sb.config(d["name"], d["config"])
         return sb
 
 

@@ -14,7 +14,8 @@ from . import bgp as bgp_mod
 from . import clihelp
 from . import igp as igp_mod
 from .acl import AclEntry
-from .models import DhcpPool, Host, Router, Switch
+import re
+from .models import DhcpPool, Host, Router, Switch, add_subinterface
 
 if TYPE_CHECKING:
     from .simulator import Network
@@ -95,6 +96,17 @@ def _expand_vlan_list(spec: str) -> list:
             out.extend(range(int(lo), int(hi) + 1))
         elif part.strip().isdigit():
             out.append(int(part))
+    return out
+
+
+def _vlan_list(text: str) -> set:
+    out = set()
+    for tok in text.split(","):
+        if "-" in tok:
+            a, b = tok.split("-", 1)
+            out |= set(range(int(a), int(b) + 1))
+        elif tok:
+            out.add(int(tok))
     return out
 
 
@@ -256,6 +268,12 @@ class CLISession:
                 raise ValueError("Incomplete command")
             name = " ".join(parts[1:])
             iface = self.device.get_interface(name)
+            m = re.match(r"^(.*)\.(\d+)$", name.replace(" ", ""))
+            if iface is None and isinstance(self.device, Router) and m:
+                try:
+                    iface = add_subinterface(self.device, m.group(1), int(m.group(2)))
+                except ValueError:
+                    iface = None
             if iface is None:
                 raise ValueError(f"Invalid interface {name}")
             self.iface = iface
@@ -464,8 +482,10 @@ class CLISession:
         port_op, port = None, None
         if rest and _match(rest[0], "eq") == "eq" and len(rest) >= 2:
             port_op, port = "eq", int(rest[1])
+        it = next((8 if t == "echo" else 0 for t in rest if t in ("echo", "echo-reply")), None)
+        est = bool(rest) and _match(rest[-1], "established") == "established"
         return AclEntry(action=action, proto=proto, src=src, src_wild=swild,
-                        dst=dst, dst_wild=dwild, dst_port_op=port_op, dst_port=port)
+                        dst=dst, dst_wild=dwild, dst_port_op=port_op, dst_port=port, established=est, icmp_type=it)
 
     # -------------------------------------------------------------- NAT (cfg)
     def _ip_nat(self, parts):
@@ -729,6 +749,9 @@ class CLISession:
             return self._fhrp(parts, "vrrp" if cmd == "vrrp" else "hsrp")
         if cmd == "channel-group":
             return self._channel_group(parts)
+        if cmd == "encapsulation" and len(parts) >= 3 and self.iface.parent is not None:
+            self.iface.encap_vlan = int(parts[-1])
+            return ""
         if cmd == "ip" and len(parts) >= 3 and _match(parts[1], "address") == "address":
             if parts[2].lower() == "dhcp":
                 return self._ip_address_dhcp()
@@ -800,6 +823,26 @@ class CLISession:
         if (len(parts) >= 5 and _match(parts[1], "trunk") == "trunk"
                 and _match(parts[2], "native") == "native" and _match(parts[3], "vlan") == "vlan"):
             self.iface.vlan = int(parts[4])  # native vlan stored in iface.vlan for trunks
+            return ""
+        if (len(parts) >= 5 and _match(parts[1], "trunk") == "trunk" and _match(parts[2], "allowed") == "allowed"
+                and _match(parts[3], "vlan") == "vlan"):
+            spec = " ".join(parts[4:])
+            cur = set(self.iface.allowed_vlans) if self.iface.allowed_vlans is not None else set(range(1, 4095))
+            word = parts[4].lower()
+            if word == "all":
+                self.iface.allowed_vlans = None
+                return ""
+            if word in ("add", "remove", "except") and len(parts) >= 6:
+                ids = _vlan_list(parts[5])
+                if word == "add":
+                    cur |= ids
+                elif word == "remove":
+                    cur -= ids
+                else:
+                    cur = set(range(1, 4095)) - ids
+                self.iface.allowed_vlans = cur
+            else:
+                self.iface.allowed_vlans = _vlan_list(spec.replace(" ", ""))
             return ""
         if _match(parts[1], "port-security") == "port-security":
             return self._port_security(parts)
@@ -1362,6 +1405,8 @@ class CLISession:
             if isinstance(dev, Switch):
                 if i.mode == "trunk":
                     lines.append(" switchport mode trunk")
+                    if i.allowed_vlans is not None:
+                        lines.append(" switchport trunk allowed vlan " + ",".join(str(v) for v in sorted(i.allowed_vlans)))
                 elif i.vlan != 1:
                     lines.append(f" switchport access vlan {i.vlan}")
             if i.ip:

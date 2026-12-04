@@ -45,6 +45,9 @@ class Interface:
     enabled: bool = False  # interfaces start administratively down (Cisco default)
     mode: str = "access"  # access | trunk (switch ports)
     vlan: int = 1  # access vlan (or native vlan on a trunk)
+    allowed_vlans: Optional[set] = None  # trunk allowed list (None = all VLANs)
+    parent: Optional["Interface"] = field(default=None, repr=False)  # router sub-interface parent
+    encap_vlan: Optional[int] = None  # dot1q VLAN of a router sub-interface
     stp_state: str = "forwarding"  # forwarding | blocking (switch ports)
     ospf_area: Optional[int] = None  # area this interface participates in, if any
     acl_in: Optional[str] = None  # inbound access-group (acl name/number)
@@ -95,6 +98,8 @@ class Interface:
     def is_up(self) -> bool:
         if self.err_disabled:
             return False
+        if self.parent is not None:
+            return self.enabled and self.parent.is_up
         return self.enabled and self.link is not None and self.link.is_up
 
     @property
@@ -103,6 +108,8 @@ class Interface:
         return self.is_up and self.stp_state != "blocking"
 
     def peer(self) -> Optional["Interface"]:
+        if self.parent is not None:
+            return self.parent.peer()
         if self.link is None:
             return None
         return self.link.other_end(self)
@@ -188,6 +195,7 @@ class Host(Device):
         self.pending: Dict[str, list] = {}
         self.dhcp_enabled: bool = False  # eth0 set to learn its address via DHCP
         self.dhcp_lease: Optional[dict] = None  # last lease granted to this host
+        self.services: set = set()  # listening TCP ports (e.g. {445, 3389})
         self.addr_source: str = "static"  # static | dhcp | apipa | none (how eth0 got its address)
         self.boot_s: float = 25.0  # seconds from power-on until the NIC asks for an address
 
@@ -337,6 +345,19 @@ class Router(Device):
         self.ips_signatures: List[dict] = []
         # IPS alert log: list of {sig, src, dst, action}
         self.ips_alerts: List[dict] = []
+
+
+def add_subinterface(router: "Router", parent_name: str, vlan: int) -> Interface:
+    """Router-on-a-stick: an 802.1Q sub-interface (e.g. GigabitEthernet0/0.10)."""
+    parent = router.get_interface(parent_name)
+    if parent is None or parent.parent is not None:
+        raise ValueError(f"no physical interface {parent_name}")
+    name = f"{parent.name}.{vlan}"
+    if name in router.interfaces:
+        return router.interfaces[name]
+    sub = router.add_interface(name, mac=parent.mac)
+    sub.parent, sub.encap_vlan, sub.enabled = parent, vlan, True
+    return sub
 
 
 class AccessPoint(Device):

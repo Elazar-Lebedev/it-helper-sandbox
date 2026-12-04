@@ -19,6 +19,7 @@ ARP_REQUEST = 1
 ARP_REPLY = 2
 
 PROTO_ICMP = 1
+PROTO_TCP = 6
 PROTO_UDP = 17
 
 ICMP_ECHO_REQUEST = 8
@@ -89,11 +90,21 @@ class DhcpMessage:
 
 
 @dataclass
+class TcpSegment:
+    """Minimal TCP: only the flags the reachability model needs."""
+    flags: str = "SYN"  # SYN | SYN-ACK | RST
+    icmp_type = None  # keeps ICMP checks in the engine safe
+
+    def summary(self) -> str:
+        return f"TCP {self.flags}"
+
+
+@dataclass
 class IpPacket:
     src_ip: str
     dst_ip: str
     protocol: int
-    payload: Union[IcmpMessage, "DhcpMessage"]
+    payload: Union[IcmpMessage, "DhcpMessage", "TcpSegment"]
     ttl: int = 64
     src_port: Optional[int] = None
     dst_port: Optional[int] = None
@@ -140,6 +151,8 @@ class CaptureEntry:
                 return "DHCP"
             if isinstance(payload.payload, IcmpMessage):
                 return "ICMP"
+            if isinstance(payload.payload, TcpSegment):
+                return "TCP"
         return "IPv4"
 
     def to_dict(self) -> dict:
