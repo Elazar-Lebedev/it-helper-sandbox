@@ -99,3 +99,4 @@ header #bSave,header #bOpen{background:#10283a;border:1px solid var(--line);colo
 #ver{font-size:11px;color:var(--mu);margin-left:2px;font-weight:400}
 .tg{background:transparent;border:1px solid var(--line);color:var(--mu);border-radius:8px;padding:5px 10px;cursor:pointer}
 .tg.on{color:var(--tx);border-color:var(--ac)}
+.btn.mini{padding:0 6px;margin:0 0 0 4px;font-size:11px}

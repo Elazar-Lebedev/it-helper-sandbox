@@ -793,6 +793,39 @@ def sandbox_rename(body: dict, x_workspace: str | None = Header(default=None)):
     return _sb_do(x_workspace, lambda sb: sb.rename_device(body["device"], body.get("name", "")))
 
 
+@app.post("/api/sandbox/route")
+def sandbox_route_add(body: dict, x_workspace: str | None = Header(default=None)):
+    """Add a static route on a router (0.0.0.0/0 = default route)."""
+    return _sb_do(x_workspace, lambda sb: sb.set_route(
+        body["device"], body["network"], body.get("prefix", 24), body.get("next_hop", "")))
+
+
+@app.post("/api/sandbox/route/delete")
+def sandbox_route_del(body: dict, x_workspace: str | None = Header(default=None)):
+    return _sb_do(x_workspace, lambda sb: sb.del_route(
+        body["device"], body["network"], body.get("prefix", 24), body.get("next_hop", "")))
+
+
+@app.post("/api/sandbox/nat")
+def sandbox_nat_role(body: dict, x_workspace: str | None = Header(default=None)):
+    """Mark a router interface NAT inside/outside (empty = neither)."""
+    return _sb_do(x_workspace, lambda sb: sb.set_nat(
+        body["device"], body["interface"], body.get("role", "")))
+
+
+@app.post("/api/sandbox/nat/rule")
+def sandbox_nat_rule_add(body: dict, x_workspace: str | None = Header(default=None)):
+    """ip nat inside source list <acl> interface <iface> [overload]; a new ACL gets 'permit any'."""
+    return _sb_do(x_workspace, lambda sb: sb.add_nat_rule(
+        body["device"], body.get("acl", ""), body["interface"], bool(body.get("overload"))))
+
+
+@app.post("/api/sandbox/nat/rule/delete")
+def sandbox_nat_rule_del(body: dict, x_workspace: str | None = Header(default=None)):
+    return _sb_do(x_workspace, lambda sb: sb.del_nat_rule(
+        body["device"], body.get("acl", ""), body["interface"]))
+
+
 @app.post("/api/sandbox/dhcp_config")
 def sandbox_dhcp_config(body: dict, x_workspace: str | None = Header(default=None)):
     """DHCP server settings: on/off and address range (home router), or one interface pool (router)."""

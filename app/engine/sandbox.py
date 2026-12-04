@@ -505,6 +505,117 @@ class Sandbox:
             raise SandboxError("pick a PC", "probe_failed")
         return self.net.dhcp_request(host)
 
+    # ------------------------------------------------- static routes / NAT
+    @staticmethod
+    def _route_entry(network: str, prefix, next_hop: str) -> tuple:
+        try:
+            net = ipaddress.ip_network(f"{network}/{prefix}", strict=False)
+            nh = ipaddress.ip_address(next_hop)
+        except ValueError as exc:
+            raise SandboxError(f"bad address: {exc}", "bad_address")
+        return (str(net.network_address), net.prefixlen, str(nh))
+
+    def set_route(self, name: str, network: str, prefix=24, next_hop: str = ""):
+        """Add (or re-point) a static route. 0.0.0.0/0 is the default route."""
+        dev = self.net.devices.get(name)
+        if dev is None or dev.kind != "router":
+            raise SandboxError("static routes live on a router", "no_router", device=name)
+        entry = self._route_entry(network, prefix, next_hop)
+        if entry in dev.static_routes:
+            raise SandboxError("this route already exists", "route_exists")
+        dev.static_routes = [r for r in dev.static_routes if (r[0], r[1]) != (entry[0], entry[1])] + [entry]
+
+    def del_route(self, name: str, network: str, prefix=24, next_hop: str = ""):
+        dev = self.net.devices.get(name)
+        if dev is None or dev.kind != "router":
+            raise SandboxError("static routes live on a router", "no_router", device=name)
+        entry = self._route_entry(network, prefix, next_hop)
+        if entry not in dev.static_routes:
+            raise SandboxError("no such route", "no_route")
+        dev.static_routes.remove(entry)
+
+    def set_nat(self, name: str, iface: str, role: str = ""):
+        """Mark an interface NAT inside/outside (empty = neither)."""
+        dev = self.net.devices.get(name)
+        if dev is None or dev.kind != "router":
+            raise SandboxError("NAT lives on a router", "no_router", device=name)
+        i = dev.get_interface(iface)
+        if i is None:
+            raise SandboxError("no such interface", "no_interface")
+        if role not in ("inside", "outside", "", None):
+            raise SandboxError("role must be inside or outside", "bad_nat_role")
+        i.nat_role = role or None
+
+    def add_nat_rule(self, name: str, acl: str, interface: str, overload: bool = False):
+        """ip nat inside source list <acl> interface <iface> [overload]. A new ACL gets one
+        'permit any' line (the usual quick choice); an existing ACL is left untouched."""
+        from .acl import AclEntry
+        dev = self.net.devices.get(name)
+        if dev is None or dev.kind != "router":
+            raise SandboxError("NAT lives on a router", "no_router", device=name)
+        acl = str(acl).strip()
+        if not acl:
+            raise SandboxError("give the rule an ACL name or number", "bad_acl")
+        if dev.get_interface(interface) is None:
+            raise SandboxError("no such interface", "no_interface")
+        rule = {"acl": acl, "pool": None, "interface": interface, "overload": bool(overload)}
+        if rule in dev.nat_dynamic:
+            raise SandboxError("this NAT rule already exists", "nat_exists")
+        if acl not in dev.acls:
+            dev.acls[acl] = {"kind": "standard", "entries": [AclEntry(action="permit", proto="_std")]}
+        dev.nat_dynamic.append(rule)
+
+    def del_nat_rule(self, name: str, acl: str, interface: str):
+        dev = self.net.devices.get(name)
+        if dev is None or dev.kind != "router":
+            raise SandboxError("NAT lives on a router", "no_router", device=name)
+        for r in list(dev.nat_dynamic):
+            if r["acl"] == str(acl).strip() and r.get("interface") == interface:
+                dev.nat_dynamic.remove(r)
+                return
+        raise SandboxError("no such NAT rule", "no_nat_rule")
+
+    def _internet_findings(self) -> List[dict]:
+        """Why a PC cannot reach the Internet, for every router port cabled to an Internet
+        cloud: no IP on the uplink, wrong subnet, missing/wrong default route, NAT missing.
+        Explanation only - nothing is changed here. A home router does all this by itself."""
+        out = []
+        for c in self.cables:
+            a, b = self.net.devices.get(c["a"]), self.net.devices.get(c["b"])
+            if not a or not b:
+                continue
+            if a.kind == "router" and b.kind == "internet":
+                rd, nd, ifn = a, b, c["a_if"]
+            elif b.kind == "router" and a.kind == "internet":
+                rd, nd, ifn = b, a, c["b_if"]
+            else:
+                continue
+            i = rd.get_interface(ifn)
+            peer_ip = nd.primary.ip
+            net = ipaddress.ip_network(f"{peer_ip}/{int(nd.primary.prefix or 24)}", strict=False)
+            if i is None or not i.ip:
+                out.append({"code": "inet_no_ip", "device": rd.name, "iface": ifn, "peer": nd.name,
+                            "subnet": str(net)})
+                continue
+            if ipaddress.ip_address(i.ip) not in net:
+                out.append({"code": "inet_bad_ip", "device": rd.name, "iface": ifn, "peer": nd.name,
+                            "ip": f"{i.ip}/{i.prefix}", "subnet": str(net)})
+                continue
+            dr = [r for r in rd.static_routes if r[0] == "0.0.0.0" and int(r[1]) == 0]
+            if not dr:
+                out.append({"code": "inet_no_route", "device": rd.name, "iface": ifn, "peer": nd.name,
+                            "gw": peer_ip})
+            elif all(r[2] != peer_ip for r in dr):
+                out.append({"code": "inet_bad_gw", "device": rd.name, "iface": ifn, "peer": nd.name,
+                            "gw": dr[0][2], "expected": peer_ip})
+            if i.nat_role != "outside" or not (rd.nat_dynamic or rd.nat_static):
+                out.append({"code": "inet_no_nat", "device": rd.name, "iface": ifn, "peer": nd.name})
+            else:
+                for i2 in rd.interfaces.values():
+                    if i2 is not i and i2.ip and i2.parent is None and i2.nat_role != "inside":
+                        out.append({"code": "inet_no_nat_inside", "device": rd.name, "iface": i2.name})
+        return out
+
     def set_power(self, name: str, mode: str, class_w=None, draw_w=None):
         """Switch a device between PoE and its own adapter (or change its demand)."""
         dev = self.net.devices.get(name)
@@ -847,14 +958,18 @@ class Sandbox:
                         rows.append({"iface": n, "ip": i.ip, "prefix": i.prefix, "enabled": pool is not None,
                                      "start": (pool.range_start if pool else None), "end": (pool.range_end if pool else None)})
                 e["dhcp_ifaces"] = rows
+                e["routes"] = [{"network": n, "prefix": p, "via": h} for n, p, h in dev.static_routes]
+                e["nat"] = {"roles": {i.name: i.nat_role for i in dev.interfaces.values() if i.nat_role},
+                            "rules": [dict(r) for r in dev.nat_dynamic],
+                            "static": [[a2, b2] for a2, b2 in dev.nat_static]}
             if dev.kind == "host":
                 e["addr_source"] = dev.addr_source
             if dev.kind == "internet":
                 e["ip"] = dev.primary.ip
                 e["answers"] = dict(dev.answers)
             placed.append(e)
-        return {"devices": placed, "cables": cables, "wifi": wifi, "problems": self.problems,
-                "floorplan": self.floorplan}
+        return {"devices": placed, "cables": cables, "wifi": wifi,
+                "problems": self.problems + self._internet_findings(), "floorplan": self.floorplan}
 
     # ------------------------------------------------------------- export
     def export_spec(self) -> dict:

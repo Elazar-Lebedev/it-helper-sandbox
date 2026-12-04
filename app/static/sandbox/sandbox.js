@@ -291,11 +291,14 @@ function dhcpResult(n, r) {
   api("GET", "/sandbox/state").then((r) => { apply(r); }).catch(() => {}); refreshDhcp();
 }
 function issues() {
-  const b = $("issues"); b.innerHTML = ""; const add = (c, t) => { const d = document.createElement("div"); d.className = "iss " + c; d.textContent = t; b.appendChild(d); };
+  const b = $("issues"); b.innerHTML = ""; const add = (c, t, tip) => { const d = document.createElement("div"); d.className = "iss " + c; d.textContent = t; if (tip) d.dataset.tip = tip; b.appendChild(d); };
   rep.cables.filter((c) => !c.ok).forEach((c) => add("bad", t("issue.toolong", { a: c.a, b: c.b, type: cname(c.type), len: c.length_m, max: c.max_m })));
   rep.devices.filter((d) => d.power && d.power.state === "off").forEach((d) => add("bad", t("issue.poe", { dev: d.name, why: t("poe.why." + d.power.reason) })));
   rep.wifi.forEach((w) => w.ok ? (w.rssi < -70 && add("warn", t("issue.wifi_weak", { client: w.client, rssi: w.rssi, ap: w.ap }))) : add("bad", t("issue.wifi_none", { client: w.client })));
-  rep.problems.forEach((p) => add("bad", (p.cable ? p.cable + ": " : "") + (p.error || JSON.stringify(p))));
+  rep.problems.forEach((p) => {
+    const coded = p.code && ("issue." + p.code) in DICT;
+    add("bad", (p.cable ? p.cable + ": " : "") + (coded ? t("issue." + p.code, { device: p.device || "", peer: p.peer || "", iface: shortIf(p.iface || ""), ip: p.ip || "", subnet: p.subnet || "", gw: p.gw || "", expected: p.expected || "" }) : (p.error || JSON.stringify(p))), coded ? "tip.issue." + p.code : null);
+  });
   const n = b.querySelectorAll(".iss.bad,.iss.warn").length; if (!n) add("ok", t("issue.none"));
   const h = document.querySelector("#c-iss > h4"); if (h) { let c = h.querySelector(".cnt"); if (!c) { c = document.createElement("span"); c.className = "cnt"; h.insertBefore(c, h.querySelector(".qm")); } c.textContent = n ? ` (${n})` : ""; c.className = "cnt" + (n ? " bad" : ""); }
 }
@@ -333,8 +336,21 @@ function inspect() {
     dh = `<label class="kv" data-tip="tip.dhcp.enable"><input type="checkbox" id="dh-en" ${q.enabled ? "checked" : ""}> ${t("dhcp.enable")}</label><div class="kv" data-tip="tip.dhcp.range"><b>${t("dhcp.range")}</b><input id="dh-a" value="${esc(q.start)}" size="15"> – <input id="dh-b" value="${esc(q.end)}" size="15"></div><button class="btn" id="dh-set">${t("dhcp.apply")}</button><div class="muted small">${t("dhcp.after_ip")}</div>`; }
   if (r.kind === "router") { const rows = r.dhcp_ifaces || [];
     dh = rows.length ? `<div class="kv small" data-tip="tip.dhcp.status">` + rows.map((x) => `<div>${shortIf(x.iface)}${peerOf(x.iface) ? " → " + esc(peerOf(x.iface)) : ""} ${x.ip}/${x.prefix}: ${x.enabled ? `<span style="color:#7fe3b0">${t("dhcp.st.on")}${x.start ? ", " + x.start + " – " + x.end : ", " + t("dhcp.st.all")}</span>` : `<span style="color:#f5b84b">${t("dhcp.st.off")}</span>`}</div>`).join("") + `</div><div class="kv" data-tip="tip.dhcp.iface"><b>${t("dhcp.iface")}</b><select id="dh-if">${rows.map((x) => `<option value="${x.iface}">${shortIf(x.iface)} ${x.ip}/${x.prefix}${peerOf(x.iface) ? " → " + esc(peerOf(x.iface)) : " · " + t("insp.nocable")}</option>`).join("")}</select></div><label class="kv" data-tip="tip.dhcp.enable"><input type="checkbox" id="dh-en"> ${t("dhcp.enable")}</label><div class="kv" data-tip="tip.dhcp.range"><b>${t("dhcp.range")}</b><input id="dh-a" size="15"> – <input id="dh-b" size="15"></div><div class="muted small">${t("dhcp.range_empty")}</div><button class="btn" id="dh-set">${t("dhcp.apply")}</button><div class="muted small">${t("dhcp.after_ip")}</div>` : `<div class="muted small">${t("dhcp.need_ip")}</div>`; }
+  let rt = "", nt = "";
+  if (r.kind === "router") {
+    const routes = r.routes || [], nat = r.nat || { roles: {}, rules: [], static: [] };
+    rt = `<div class="kv small" data-tip="tip.routes.list">` + (routes.length ? routes.map((x, idx) => `<div><b>${esc(x.network)}/${x.prefix}</b> → ${esc(x.via)} <button class="btn mini" data-rtdel="${idx}" data-tip="tip.rtdel">✕</button></div>`).join("") : `<div class="muted">${t("routes.none")}</div>`) + `</div>` +
+      `<div class="kv" data-tip="tip.routes.form"><input id="rt-net" placeholder="0.0.0.0" size="11"> /<input id="rt-pfx" value="0" size="2" style="width:30px"> → <input id="rt-gw" placeholder="203.0.113.1" size="12"></div>` +
+      `<button class="btn" id="rt-add">${t("routes.add")}</button><div class="muted small">${t("routes.hint")}</div>`;
+    const roles = nat.roles || {};
+    nt = `<div class="kv small" data-tip="tip.nat.roles">` + ifs.map((i) => `<div><b>${shortIf(i.name)}</b>${peerOf(i.name) ? " → " + esc(peerOf(i.name)) : ""} <select class="nat-role" data-if="${i.name}" data-tip="tip.nat.role"><option value="">${t("nat.off")}</option><option value="inside"${roles[i.name] === "inside" ? " selected" : ""}>inside</option><option value="outside"${roles[i.name] === "outside" ? " selected" : ""}>outside</option></select></div>`).join("") + `</div>` +
+      (nat.rules || []).map((x, idx) => `<div class="kv small">list ${esc(x.acl)} → ${shortIf(x.interface)}${x.overload ? " overload" : ""} <button class="btn mini" data-natdel="${idx}" data-tip="tip.natdel">✕</button></div>`).join("") +
+      (nat.static || []).map((x) => `<div class="kv small muted">static ${esc(x[0])} → ${esc(x[1])}</div>`).join("") +
+      `<div class="kv" data-tip="tip.nat.form">ACL <input id="nt-acl" value="1" size="4" style="width:44px"> → <select id="nt-if">${ifs.filter((i) => i.ip).map((i) => `<option>${i.name}</option>`).join("")}</select> <label data-tip="tip.nat.ov"><input type="checkbox" id="nt-ov" checked> overload</label></div>` +
+      `<button class="btn" id="nt-add">${t("nat.add")}</button><div class="muted small">${t("nat.hint")}</div>`;
+  }
   const pw = poeBlock(r), st = customBlock(r);
-  b.innerHTML = sect("props", "sec.props", "tip.sec.props", props) + sect("net", "sec.net", "tip.sec.net", net) + sect("dhcpcfg", "sec.dhcp", "tip.sec.dhcp", dh) + sect("power", "sec.power", "tip.sec.power", pw) + sect("stack", "sec.stack", "tip.sec.stack", st, false) + `<button class="btn danger" id="deld">${t("insp.rmdev")}</button>`;
+  b.innerHTML = sect("props", "sec.props", "tip.sec.props", props) + sect("net", "sec.net", "tip.sec.net", net) + sect("dhcpcfg", "sec.dhcp", "tip.sec.dhcp", dh) + sect("routes", "sec.routes", "tip.sec.routes", rt, false) + sect("nat", "sec.nat", "tip.sec.nat", nt, false) + sect("power", "sec.power", "tip.sec.power", pw) + sect("stack", "sec.stack", "tip.sec.stack", st, false) + `<button class="btn danger" id="deld">${t("insp.rmdev")}</button>`;
   if ($("pmode")) $("pmode").onclick = () => act("/sandbox/power", { device: sel, mode: $("pmode").dataset.to });
   if ($("pbset")) $("pbset").onclick = () => act("/sandbox/poe_budget", { device: sel, budget_w: +$("pbw").value });
   $("deld").onclick = () => { const n = sel; sel = null; act("/sandbox/device/delete", { name: n }); };
@@ -348,6 +364,11 @@ function inspect() {
       // typing a range on an interface where DHCP is still off means "turn it on with this range"
       const en = $("dh-en").checked || (!!x && !x.enabled && !!(a || b2)), keep = sel;
       if (await act("/sandbox/dhcp_config", { device: keep, interface: $("dh-if") ? $("dh-if").value : "", enabled: en, start: a, end: b2 })) { toast(t(en ? "dhcp.saved" : "dhcp.saved_off")); refreshDhcp(); } }; }
+  if ($("rt-add")) $("rt-add").onclick = () => act("/sandbox/route", { device: sel, network: $("rt-net").value.trim(), prefix: +$("rt-pfx").value, next_hop: $("rt-gw").value.trim() });
+  b.querySelectorAll("[data-rtdel]").forEach((x) => x.onclick = () => { const r0 = (r.routes || [])[+x.dataset.rtdel]; if (r0) act("/sandbox/route/delete", { device: sel, network: r0.network, prefix: r0.prefix, next_hop: r0.via }); });
+  b.querySelectorAll(".nat-role").forEach((x) => x.onchange = () => act("/sandbox/nat", { device: sel, interface: x.dataset.if, role: x.value }));
+  if ($("nt-add")) $("nt-add").onclick = () => act("/sandbox/nat/rule", { device: sel, acl: $("nt-acl").value.trim(), interface: $("nt-if").value, overload: $("nt-ov").checked });
+  b.querySelectorAll("[data-natdel]").forEach((x) => x.onclick = () => { const r0 = ((r.nat || {}).rules || [])[+x.dataset.natdel]; if (r0) act("/sandbox/nat/rule/delete", { device: sel, acl: r0.acl, interface: r0.interface }); });
 }
 const FOLD = (() => { try { return JSON.parse(localStorage.getItem("sbx-fold") || "{}"); } catch { return {}; } })();
 const isOpen = (id, def) => (id in FOLD ? FOLD[id] : def);
