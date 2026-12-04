@@ -1,0 +1,157 @@
+{
+ "name": "PoE office (cameras, phone, Wi-Fi AP, power budget)",
+ "floorplan": {
+  "width_m": 60,
+  "height_m": 25,
+  "walls": [
+   {
+    "x1": 36,
+    "y1": 0,
+    "x2": 36,
+    "y2": 15,
+    "loss_db": 10
+   }
+  ]
+ },
+ "devices": [
+  {
+   "name": "PSW1",
+   "kind": "poeswitch",
+   "ports": 10,
+   "poe_budget_w": 45,
+   "x": 20,
+   "y": 12
+  },
+  {
+   "name": "R1",
+   "kind": "router",
+   "x": 8,
+   "y": 6,
+   "interfaces": {
+    "GigabitEthernet0/0": {
+     "ip": "10.0.0.254",
+     "prefix": 24
+    }
+   },
+   "dhcp_pools": {
+    "LAN": {
+     "network": "10.0.0.0",
+     "prefix": 24,
+     "gateway": "10.0.0.254",
+     "dns": "10.0.0.53"
+    }
+   }
+  },
+  {
+   "name": "CAM1",
+   "kind": "ipcam",
+   "x": 28,
+   "y": 4
+  },
+  {
+   "name": "CAM2",
+   "kind": "ipcam",
+   "x": 14,
+   "y": 4
+  },
+  {
+   "name": "PHONE1",
+   "kind": "ipphone",
+   "x": 24,
+   "y": 18
+  },
+  {
+   "name": "AP1",
+   "kind": "ap",
+   "power": "poe",
+   "x": 28,
+   "y": 14
+  },
+  {
+   "name": "CAM3",
+   "kind": "ipcam",
+   "x": 16,
+   "y": 20
+  },
+  {
+   "name": "SW-OLD",
+   "kind": "switch",
+   "ports": 4,
+   "x": 8,
+   "y": 18
+  },
+  {
+   "name": "CAM4",
+   "kind": "ipcam",
+   "x": 4,
+   "y": 22
+  },
+  {
+   "name": "LAPTOP1",
+   "kind": "wifi-client",
+   "x": 32,
+   "y": 12,
+   "profiles": {
+    "office": ""
+   }
+  }
+ ],
+ "cables": [
+  {
+   "a": "PSW1",
+   "a_if": "FastEthernet0/0",
+   "b": "CAM1",
+   "b_if": "eth0",
+   "type": "cat6"
+  },
+  {
+   "a": "PSW1",
+   "a_if": "FastEthernet0/1",
+   "b": "CAM2",
+   "b_if": "eth0",
+   "type": "cat6"
+  },
+  {
+   "a": "PSW1",
+   "a_if": "FastEthernet0/2",
+   "b": "PHONE1",
+   "b_if": "eth0",
+   "type": "cat6"
+  },
+  {
+   "a": "PSW1",
+   "a_if": "FastEthernet0/3",
+   "b": "AP1",
+   "b_if": "GigabitEthernet0/0",
+   "type": "cat6"
+  },
+  {
+   "a": "PSW1",
+   "a_if": "FastEthernet0/4",
+   "b": "CAM3",
+   "b_if": "eth0",
+   "type": "cat6"
+  },
+  {
+   "a": "PSW1",
+   "a_if": "FastEthernet0/5",
+   "b": "R1",
+   "b_if": "GigabitEthernet0/0",
+   "type": "cat6"
+  },
+  {
+   "a": "PSW1",
+   "a_if": "FastEthernet0/6",
+   "b": "SW-OLD",
+   "b_if": "FastEthernet0/0",
+   "type": "cat6"
+  },
+  {
+   "a": "SW-OLD",
+   "a_if": "FastEthernet0/1",
+   "b": "CAM4",
+   "b_if": "eth0",
+   "type": "cat6"
+  }
+ ]
+}

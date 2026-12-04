@@ -758,6 +758,18 @@ def sandbox_set_ip(body: dict, x_workspace: str | None = Header(default=None)):
         body["device"], body["interface"], body["ip"], int(body.get("prefix", 24)), body.get("gateway", "")))
 
 
+@app.post("/api/sandbox/power")
+def sandbox_power(body: dict, x_workspace: str | None = Header(default=None)):
+    """PoE: set a device's power source ('poe' or 'adapter')."""
+    return _sb_do(x_workspace, lambda sb: sb.set_power(body["device"], body["mode"]))
+
+
+@app.post("/api/sandbox/poe_budget")
+def sandbox_poe_budget(body: dict, x_workspace: str | None = Header(default=None)):
+    """PoE: set a switch's total power budget in watts."""
+    return _sb_do(x_workspace, lambda sb: sb.set_poe_budget(body["device"], float(body["budget_w"])))
+
+
 @app.post("/api/sandbox/cable")
 def sandbox_add_cable(body: dict, x_workspace: str | None = Header(default=None)):
     return _sb_do(x_workspace, lambda sb: sb.add_cable(

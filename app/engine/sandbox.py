@@ -23,7 +23,18 @@ CABLE_TYPES: Dict[str, dict] = {
 }
 ROUTING_FACTOR = 1.3  # a JSON cable with no drawn route: straight line x 1.3
 DEFAULT_PORTS = {"switch": 8, "router": 3}
-PREFIX = {"host": "PC", "switch": "SW", "router": "R", "homerouter": "HOME", "ap": "AP", "wifi-client": "WIFI"}
+PREFIX = {"host": "PC", "switch": "SW", "router": "R", "homerouter": "HOME", "ap": "AP", "wifi-client": "WIFI",
+          "poeswitch": "PSW", "ipcam": "CAM", "ipphone": "PHONE", "custom": "DEV"}
+
+# Power over Ethernet. class_w is what the switch reserves for the port (like a real
+# switch, it reserves by class, not by what the device really draws); draw_w is the
+# real consumption shown to the user. Source: IEEE 802.3af (15.4 W), at (30 W), bt (60 W).
+POE_STANDARDS = {"af": 15.4, "at": 30.0, "bt": 60.0}
+POE_DEFAULTS = {  # kind -> (class_w, draw_w)
+    "ipcam": (12.95, 6.5), "ipphone": (6.49, 3.5), "ap": (30.0, 14.0), "custom": (15.4, 8.0),
+}
+POE_SWITCH_BUDGET_W = 120.0
+POE_PORT_MAX_W = 30.0
 
 
 def polyline_length(points: List[Tuple[float, float]]) -> float:
@@ -64,7 +75,9 @@ class Sandbox:
         return f"{PREFIX[kind]}{n}"
 
     def add_device(self, d: dict):
-        name, kind = d.get("name") or self.next_name(d["kind"]), d["kind"]
+        role = d["kind"]
+        kind = {"poeswitch": "switch", "ipcam": "host", "ipphone": "host"}.get(role, role)
+        name = d.get("name") or self.next_name(role)
         x, y = float(d.get("x", 0)), float(d.get("y", 0))
         if name in self.net.devices:
             raise SandboxError(f"device {name} already exists", "device_exists", device=name)
@@ -93,6 +106,8 @@ class Sandbox:
         else:
             raise SandboxError(f"unknown kind {kind}", "unknown_kind", kind=kind)
         self.pos[name] = {"x": x, "y": y}
+        dev.role = role if role != kind else None
+        self._setup_poe(dev, d, role)
         # SFP (fibre) ports: last two on a switch, last one on a router, unless overridden
         names = list(dev.interfaces)
         if "fiber_ports" in d:
@@ -133,6 +148,93 @@ class Sandbox:
             self.cli(name, "enable", "configure terminal", "ip dhcp snooping",
                      "ip dhcp snooping vlan 1", "end")
         return dev
+
+    def _setup_poe(self, dev, d: dict, role: str):
+        """PoE source (switch) and powered-device (camera, phone, AP) settings."""
+        if role == "poeswitch" or d.get("poe_budget_w") is not None:
+            if dev.kind not in ("switch", "router"):
+                raise SandboxError(f"{dev.name}: only a switch or router can supply PoE", "poe_source_kind", device=dev.name)
+            dev.poe_src = {"budget_w": float(d.get("poe_budget_w", POE_SWITCH_BUDGET_W)),
+                           "port_max_w": float(d.get("poe_port_max_w", POE_PORT_MAX_W)),
+                           "ports": set(d["poe_ports"]) if d.get("poe_ports") else None}
+        else:
+            dev.poe_src = None
+        mode = d.get("power") or ("poe" if role in ("ipcam", "ipphone") else "adapter")
+        if mode not in ("poe", "adapter"):
+            raise SandboxError(f"{dev.name}: power must be 'poe' or 'adapter'", "bad_power", device=dev.name)
+        cw, dw = POE_DEFAULTS.get(role, (15.4, 8.0))
+        if d.get("poe_standard") in POE_STANDARDS and "poe_class_w" not in d:
+            cw = POE_STANDARDS[d["poe_standard"]]
+        cw = float(d.get("poe_class_w", cw))
+        dw = float(d.get("poe_draw_w", min(dw, cw)))
+        dev.power = {"mode": mode, "class_w": cw, "draw_w": min(dw, cw)}
+        dev.powered = True
+
+    def _poe_pass(self, cables: List[dict]) -> dict:
+        """Decide which powered devices get power. Mutates link.up of unpowered devices
+        (no power means no link) and returns the per-device power report."""
+        by_end: Dict[Tuple[str, str], dict] = {}
+        for c in cables:
+            by_end[(c["a"], c["a_if"])] = c
+            by_end[(c["b"], c["b_if"])] = c
+        state: Dict[str, dict] = {}
+        for dev in self.net.devices.values():
+            pw = getattr(dev, "power", None)
+            if pw is None or dev.kind == "wifi-client" and pw["mode"] != "poe":
+                continue
+            state[dev.name] = {"mode": pw["mode"], "class_w": pw["class_w"], "draw_w": pw["draw_w"],
+                               "state": "on", "source": None, "reason": None}
+        # sources: allocate in port order until the budget is gone
+        sources = {}
+        for dev in self.net.devices.values():
+            src = getattr(dev, "poe_src", None)
+            if not src:
+                continue
+            left, used, drawn, ports = src["budget_w"], 0.0, 0.0, []
+            for iname, i in dev.interfaces.items():
+                if i.parent is not None or self.port_medium(dev, iname) != "copper":
+                    continue
+                if src["ports"] is not None and iname not in src["ports"]:
+                    continue
+                c = by_end.get((dev.name, iname))
+                if c is None:
+                    continue
+                other, oif = (c["b"], c["b_if"]) if c["a"] == dev.name else (c["a"], c["a_if"])
+                pd = self.net.devices[other]
+                pw = getattr(pd, "power", None)
+                if not pw or pw["mode"] != "poe":
+                    continue
+                e = {"port": iname, "device": other, "class_w": pw["class_w"], "draw_w": pw["draw_w"], "state": "on", "reason": None}
+                if not c.get("_len_ok", True):
+                    e.update(state="off", reason="link_down")
+                elif pw["class_w"] > src["port_max_w"]:
+                    e.update(state="off", reason="port_limit")
+                elif pw["class_w"] > left + 1e-9:
+                    e.update(state="off", reason="budget")
+                else:
+                    left -= pw["class_w"]; used += pw["class_w"]; drawn += pw["draw_w"]
+                ports.append(e)
+                state[other].update(state=e["state"], reason=e["reason"], source=f"{dev.name} {iname}")
+            sources[dev.name] = {"budget_w": src["budget_w"], "port_max_w": src["port_max_w"],
+                                 "allocated_w": round(used, 2), "draw_w": round(drawn, 2),
+                                 "free_w": round(src["budget_w"] - used, 2), "ports": ports}
+        for name, st in state.items():
+            if st["mode"] != "poe" or st["source"]:
+                continue
+            c = next((c for c in cables if name in (c["a"], c["b"])), None)
+            st.update(state="off", reason="no_cable" if c is None else "no_poe")
+            if c is not None:
+                o = c["b"] if c["a"] == name else c["a"]
+                st["source"] = o
+        for name, st in state.items():
+            dev = self.net.devices[name]
+            dev.powered = st["state"] == "on"
+            if not dev.powered:
+                for c in cables:
+                    if name in (c["a"], c["b"]):
+                        c["_link"].up = False
+                        c["_power_off"] = name
+        return {"devices": state, "sources": sources}
 
     def config(self, name, lines):
         """Run CLI configuration lines (as typed after 'configure terminal')."""
@@ -194,6 +296,34 @@ class Sandbox:
             raise SandboxError(f"bad address: {exc}", "bad_address")
         if gateway and dev.kind == "host":
             dev.gateway = gateway
+
+    def set_power(self, name: str, mode: str, class_w=None, draw_w=None):
+        """Switch a device between PoE and its own adapter (or change its demand)."""
+        dev = self.net.devices.get(name)
+        if dev is None:
+            raise SandboxError("no such device", "no_device", device=name)
+        if mode not in ("poe", "adapter"):
+            raise SandboxError("power must be 'poe' or 'adapter'", "bad_power", device=name)
+        if not hasattr(dev, "power") or dev.kind == "wifi-client":
+            raise SandboxError(f"{name} cannot be powered over Ethernet", "no_poe_device", device=name)
+        dev.power["mode"] = mode
+        if class_w is not None:
+            dev.power["class_w"] = float(class_w)
+            dev.power["draw_w"] = min(float(draw_w if draw_w is not None else dev.power["draw_w"]), float(class_w))
+
+    def set_poe_budget(self, name: str, budget_w: float):
+        dev = self.net.devices.get(name)
+        if dev is None:
+            raise SandboxError("no such device", "no_device", device=name)
+        if budget_w < 0 or budget_w > 2000:
+            raise SandboxError("budget must be 0 to 2000 W", "bad_budget", device=name)
+        if getattr(dev, "poe_src", None):
+            dev.poe_src["budget_w"] = float(budget_w)
+        elif dev.kind in ("switch", "router"):
+            dev.poe_src = {"budget_w": float(budget_w), "port_max_w": POE_PORT_MAX_W, "ports": None}
+            dev.role = dev.role or ("poeswitch" if dev.kind == "switch" else None)
+        else:
+            raise SandboxError(f"{name} cannot supply PoE", "poe_source_kind", device=name)
 
     def remove_device(self, name: str):
         if name not in self.net.devices:
@@ -354,8 +484,19 @@ class Sandbox:
                 length = round(polyline_length(pts) * ROUTING_FACTOR, 1)
             ok = length <= c["max_m"]
             c["_link"].up = ok
+            c["_len_ok"] = ok
+            c.pop("_power_off", None)
+            c["_length"] = length
+            c["_pts"] = pts
+            cables.append(c)
+        power = self._poe_pass(cables)
+        cables = []
+        for c in self.cables:
+            length, pts, ok = c["_length"], c["_pts"], c["_len_ok"]
             e = {k: v for k, v in c.items() if not k.startswith("_") and k != "fixed_length"}
             e.update(length_m=length, ok=ok, points=[{"x": x, "y": y} for x, y in pts])
+            if c.get("_power_off"):
+                e["power_off"] = c["_power_off"]
             if not ok:
                 e["reason_code"] = "too_long"
                 e["reason"] = (f"{CABLE_TYPES[c['type']]['label']} run of {length} m exceeds the "
@@ -374,6 +515,12 @@ class Sandbox:
         for dev in self.net.devices.values():
             e = {"name": dev.name, "kind": dev.kind, **self.pos[dev.name],
                  "level": getattr(dev, "level", None), "os": getattr(dev, "os", None)}
+            if getattr(dev, "role", None):
+                e["kind"] = dev.role
+            if dev.name in power["devices"] and power["devices"][dev.name]["mode"] == "poe":
+                e["power"] = power["devices"][dev.name]
+            if dev.name in power["sources"]:
+                e["poe"] = power["sources"][dev.name]
             if dev.kind == "ap":
                 e["coverage_m"] = wireless.coverage_radius(dev)
                 e["band"] = dev.band

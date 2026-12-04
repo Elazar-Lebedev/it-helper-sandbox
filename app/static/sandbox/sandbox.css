@@ -75,3 +75,5 @@ h4{margin:0 0 8px;font-size:11px;text-transform:uppercase;letter-spacing:.08em;c
 .qm{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;margin-left:6px;border-radius:50%;border:1px solid #5b7b99;color:#9db8d3;font-size:11px;cursor:help;vertical-align:middle;text-transform:none}
 .qm:hover,.qm:focus{border-color:#35a7ff;color:#fff;outline:none}
 [data-tip]:focus-visible{outline:2px solid #35a7ff;outline-offset:2px}
+
+.pbar{height:8px;background:#0b1a26;border:1px solid var(--line);border-radius:4px;overflow:hidden;margin-top:4px}.pbar i{display:block;height:100%;background:#3ddc97}.pbar i.hi{background:#f5b84b}.node.off .box{opacity:.5}.node.off text{opacity:.6}

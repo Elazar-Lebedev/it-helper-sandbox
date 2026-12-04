@@ -74,6 +74,8 @@ def scan(net: "Network", client: WirelessClient) -> List[dict]:
     for dev in net.devices.values():
         if not isinstance(dev, AccessPoint):
             continue
+        if not getattr(dev, "powered", True):
+            continue  # unpowered AP (e.g. PoE not available): no radio
         if not in_range(dev, client):
             continue
         sig = rssi(dev, client)
