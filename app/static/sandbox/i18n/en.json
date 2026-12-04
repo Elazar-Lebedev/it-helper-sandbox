@@ -458,5 +458,8 @@
  "err.bad_mode": "Mode must be access or trunk.",
  "err.gw_outside": "The gateway must be inside the management subnet.",
  "err.vlan_in_use": "VLAN {vlan} is still used by a port or the management address.",
- "err.vlan1": "VLAN 1 cannot be removed."
+ "err.vlan1": "VLAN 1 cannot be removed.",
+ "custom.managed": "Managed (smart): VLAN, trunk, management IP",
+ "tip.custom.managed": "Tick for a smart switch: it gets VLANs, access/trunk ports, its own management IP and gateway, like the built-in Managed switch. Leave empty for a plain unmanaged switch. Port count is set in the RJ-45 and fibre fields above (up to 48 + 8).",
+ "custom.managed_short": "managed"
 }

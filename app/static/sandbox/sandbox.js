@@ -430,7 +430,7 @@ const customLabel = (r) => r && r.kind === "custom" && r.custom ? esc(r.custom.l
 function customBlock(r) {
   if (!r || r.kind !== "custom" || !r.custom) return ""; const c = r.custom, p = c.ports, parts = [];
   if (p.rj45.count) parts.push(`${p.rj45.count} × RJ-45 ${p.rj45.speed}`); if (p.fiber.count) parts.push(`${p.fiber.count} × ${t("custom.fiber")} ${p.fiber.speed}`);
-  if (c.wifi !== "none") parts.push(t("custom.wifi." + c.wifi)); if (c.bluetooth) parts.push("Bluetooth"); if (c.poe && c.poe.source) parts.push(t("custom.poe_src_short", { w: c.poe.source.budget_w })); if (c.poe && c.poe.powered) parts.push(t("custom.poe_pd_short", { w: c.poe.powered.class_w }));
+  if (c.wifi !== "none") parts.push(t("custom.wifi." + c.wifi)); if (c.managed) parts.push(t("custom.managed_short")); if (c.bluetooth) parts.push("Bluetooth"); if (c.poe && c.poe.source) parts.push(t("custom.poe_src_short", { w: c.poe.source.budget_w })); if (c.poe && c.poe.powered) parts.push(t("custom.poe_pd_short", { w: c.poe.powered.class_w }));
   return `<div data-tip="tip.custom.stack"><b>${t("custom.stack")}</b>${parts.map(esc).join(", ")}</div>`;
 }
 const savedCustom = () => { try { return JSON.parse(localStorage.getItem("sbx-custom") || "[]"); } catch { return []; } };
@@ -454,6 +454,7 @@ function openBuilder() {
   <label>${t("custom.wifi")}<select id="cb-wifi" data-tip="tip.custom.wifi"><option value="none">${t("custom.wifi.none")}</option><option value="client">${t("custom.wifi.client")}</option><option value="ap">${t("custom.wifi.ap")}</option></select></label>
   <div class="cb-row" id="cb-rjrow" data-tip="tip.custom.rj45"><span>RJ-45</span><input id="cb-rj" type="number" min="0" max="48" value="1"> ${sp("cb-rjs")}</div>
   <div class="cb-row" id="cb-fbrow" data-tip="tip.custom.fiber"><span>${t("custom.fiber")}</span><input id="cb-fb" type="number" min="0" max="8" value="0"> ${sp("cb-fbs")}</div>
+  <label class="cb-chk" id="cb-mgrow" data-tip="tip.custom.managed"><input id="cb-mg" type="checkbox"> ${t("custom.managed")}</label>
   <label class="cb-chk" data-tip="tip.custom.bt"><input id="cb-bt" type="checkbox"> Bluetooth <small>${t("custom.bt_note")}</small></label>
   <label class="cb-chk" id="cb-srcrow" data-tip="tip.custom.src"><input id="cb-src" type="checkbox"> ${t("custom.poe_src")} <input id="cb-srcw" type="number" min="1" max="2000" value="120" style="width:64px"> ${t("unit.w")}</label>
   <label class="cb-chk" id="cb-pdrow" data-tip="tip.custom.pd"><input id="cb-pd" type="checkbox"> ${t("custom.poe_pd")} <input id="cb-pdw" type="number" min="1" max="100" step="0.1" value="15.4" style="width:64px"> ${t("unit.w")}</label>
@@ -463,6 +464,7 @@ function openBuilder() {
     const role = $("cb-role").value, wifi = $("cb-wifi").value; document.querySelectorAll("#cb-icons button").forEach((b) => b.classList.toggle("on", b.dataset.ic === cb.icon));
     $("cb-rjrow").hidden = wifi !== "none" && wifi !== "ap"; $("cb-fbrow").hidden = wifi !== "none"; $("cb-rj").disabled = wifi === "ap"; if (wifi === "ap") $("cb-rj").value = 1;
     $("cb-srcrow").hidden = role === "endpoint" || wifi !== "none"; $("cb-pdrow").hidden = wifi === "client";
+    $("cb-mgrow").hidden = role !== "switch";
     $("cb-wifi").disabled = role !== "endpoint"; if (role !== "endpoint") $("cb-wifi").value = "none";
   };
   $("cb-icons").onclick = (e) => { const b = e.target.closest("[data-ic]"); if (b) { cb.icon = b.dataset.ic; refresh(); } };
@@ -471,6 +473,7 @@ function openBuilder() {
 function builderSpec() {
   const role = $("cb-role").value, wifi = $("cb-wifi").value, num = (id) => +$(id).value || 0;
   const c = { label: $("cb-name").value.trim(), icon: cb.icon, role, wifi, bluetooth: $("cb-bt").checked, ports: { rj45: { count: wifi === "client" ? 0 : num("cb-rj"), speed: $("cb-rjs").value }, fiber: { count: wifi === "none" ? num("cb-fb") : 0, speed: $("cb-fbs").value } }, poe: {} };
+  if (role === "switch" && $("cb-mg").checked) c.managed = true;
   if (!$("cb-srcrow").hidden && $("cb-src").checked) c.poe.source = { budget_w: num("cb-srcw") };
   if (!$("cb-pdrow").hidden && $("cb-pd").checked) c.poe.powered = { class_w: num("cb-pdw"), draw_w: Math.min(num("cb-pdw"), 8) };
   return c;

@@ -127,7 +127,7 @@ class Sandbox:
         else:
             raise SandboxError(f"unknown kind {kind}", "unknown_kind", kind=kind)
         self.pos[name] = {"x": x, "y": y}
-        if role == "mswitch":
+        if role == "mswitch" or (custom and custom.get("managed") and kind == "switch"):
             dev.svi = Interface("Vlan1", enabled=True)
             dev.svi.device = dev
         dev.role = role if role != kind else None
@@ -234,7 +234,8 @@ class Sandbox:
                 "ports": {"rj45": {"count": n_rj, "speed": rj.get("speed", "1G")},
                           "fiber": {"count": n_fb, "speed": fb.get("speed", "1G")}},
                 "poe": {"source": src, "powered": pd},
-                "bluetooth": bool(c.get("bluetooth", False))}
+                "bluetooth": bool(c.get("bluetooth", False)),
+                "managed": bool(c.get("managed", False)) and role == "switch" and wifi == "none"}
 
     @staticmethod
     def _custom_to_spec(d: dict, c: dict) -> dict:
@@ -1065,7 +1066,7 @@ class Sandbox:
                 e["nat"] = {"roles": {i.name: i.nat_role for i in dev.interfaces.values() if i.nat_role},
                             "rules": [dict(r) for r in dev.nat_dynamic],
                             "static": [[a2, b2] for a2, b2 in dev.nat_static]}
-            if dev.kind == "switch" and getattr(dev, "role", None) == "mswitch":
+            if dev.kind == "switch" and getattr(dev, "svi", None) is not None:
                 svi = dev.svi
                 e["mgmt"] = {"vlan": svi.vlan, "ip": svi.ip, "prefix": svi.prefix, "gateway": dev.gateway}
                 e["vlans"] = [{"id": v, "name": n} for v, n in sorted(dev.vlans.items())]

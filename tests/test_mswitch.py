@@ -83,3 +83,21 @@ def test_save_and_load_roundtrip():
     assert sb2.net.ping("PC1", "10.0.10.3", 1)["received"] == 1
     r = [d for d in sb2.refresh()["devices"] if d["name"] == "MSW1"][0]
     assert r["kind"] == "mswitch" and r["mgmt"]["vlan"] == 10
+
+
+def test_custom_switch_managed_flag_and_port_count():
+    sb = Sandbox()
+    c = Sandbox.normalize_custom({"label": "Core 24", "role": "switch", "managed": True,
+                                  "ports": {"rj45": {"count": 24}, "fiber": {"count": 2}}})
+    plain = Sandbox.normalize_custom({"label": "Dumb 16", "role": "switch", "ports": {"rj45": {"count": 16}}})
+    assert c["managed"] and not plain["managed"]
+    assert not Sandbox.normalize_custom({"label": "PC", "role": "endpoint", "managed": True})["managed"]
+    sb.add_device({"kind": "custom", "name": "CORE", "custom": c, "x": 1, "y": 1})
+    sb.add_device({"kind": "custom", "name": "DUMB", "custom": plain, "x": 2, "y": 2})
+    assert len(sb.net.devices["CORE"].interfaces) == 26 and sb.net.devices["CORE"].svi is not None
+    assert len(sb.net.devices["DUMB"].interfaces) == 16 and sb.net.devices["DUMB"].svi is None
+    sb.set_mgmt("CORE", 1, "10.0.0.2", 24, "")
+    sb2 = Sandbox.from_spec(json.loads(json.dumps(sb.export_spec())))
+    assert sb2.problems == [] and sb2.net.devices["CORE"].svi.ip == "10.0.0.2"
+    r = [d for d in sb2.refresh()["devices"] if d["name"] == "CORE"][0]
+    assert r["mgmt"]["ip"] == "10.0.0.2" and len(r["ports"]) == 26
