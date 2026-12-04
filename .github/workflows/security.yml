@@ -1,0 +1,25 @@
+name: Dependency security
+
+on:
+  schedule:
+    - cron: "17 5 * * *"   # every day
+  push:
+    branches: [main, dev]
+    paths: ["requirements.txt", "automation/requirements.txt", ".github/workflows/security.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Audit pinned dependencies (PyPI advisory DB / OSV)
+        run: |
+          python -m pip install pip-audit
+          pip-audit -r requirements.txt
