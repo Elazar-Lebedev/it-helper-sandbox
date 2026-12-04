@@ -1466,11 +1466,19 @@ class CLISession:
             cmds.append("spanning-tree mode rapid-pvst")
         if isinstance(dev, Switch) and dev.bridge_priority != 32768:
             cmds.append(f"spanning-tree vlan 1 priority {dev.bridge_priority}")
+        if isinstance(dev, Switch):
+            for vid, vname in sorted(dev.vlans.items()):
+                if vid != 1:
+                    cmds.append(f"vlan {vid}")
         for i in dev.interfaces.values():
             cmds.append(f"interface {i.name}")
             if isinstance(dev, Switch):
                 if i.mode == "trunk":
                     cmds.append("switchport mode trunk")
+                    if i.allowed_vlans is not None:
+                        cmds.append("switchport trunk allowed vlan " + ",".join(str(v) for v in sorted(i.allowed_vlans)))
+                    if i.vlan != 1:
+                        cmds.append(f"switchport trunk native vlan {i.vlan}")
                 elif i.vlan != 1:
                     cmds.append(f"switchport access vlan {i.vlan}")
             if i.ip:

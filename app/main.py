@@ -758,6 +758,14 @@ def sandbox_set_ip(body: dict, x_workspace: str | None = Header(default=None)):
         body["device"], body["interface"], body["ip"], int(body.get("prefix", 24)), body.get("gateway", "")))
 
 
+@app.get("/api/sandbox/export")
+def sandbox_export(x_workspace: str | None = Header(default=None)):
+    """The current scenario as JSON (what the Save button downloads)."""
+    w = ws(x_workspace)
+    with w.lock:
+        return _sb(w).export_spec()
+
+
 @app.post("/api/sandbox/power")
 def sandbox_power(body: dict, x_workspace: str | None = Header(default=None)):
     """PoE: set a device's power source ('poe' or 'adapter')."""

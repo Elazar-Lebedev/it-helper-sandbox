@@ -33,6 +33,9 @@ POE_STANDARDS = {"af": 15.4, "at": 30.0, "bt": 60.0}
 POE_DEFAULTS = {  # kind -> (class_w, draw_w)
     "ipcam": (12.95, 6.5), "ipphone": (6.49, 3.5), "ap": (30.0, 14.0), "custom": (15.4, 8.0),
 }
+CUSTOM_ICONS = ["pc", "laptop", "server", "nas", "printer", "camera", "phone", "display", "sensor", "plc",
+                "switch", "router", "ap", "tablet", "scanner", "speaker"]
+SPEEDS = ["10M", "100M", "1G", "2.5G", "5G", "10G", "25G", "40G", "100G"]
 POE_SWITCH_BUDGET_W = 120.0
 POE_PORT_MAX_W = 30.0
 
@@ -76,7 +79,13 @@ class Sandbox:
 
     def add_device(self, d: dict):
         role = d["kind"]
+        custom = None
+        if role == "custom":
+            custom = self.normalize_custom(d.get("custom") or {}, d.get("name") or "")
+            d = self._custom_to_spec(d, custom)
         kind = {"poeswitch": "switch", "ipcam": "host", "ipphone": "host"}.get(role, role)
+        if custom:
+            kind = d["_base"]
         name = d.get("name") or self.next_name(role)
         x, y = float(d.get("x", 0)), float(d.get("y", 0))
         if name in self.net.devices:
@@ -107,6 +116,7 @@ class Sandbox:
             raise SandboxError(f"unknown kind {kind}", "unknown_kind", kind=kind)
         self.pos[name] = {"x": x, "y": y}
         dev.role = role if role != kind else None
+        dev.custom = custom
         self._setup_poe(dev, d, role)
         # SFP (fibre) ports: last two on a switch, last one on a router, unless overridden
         names = list(dev.interfaces)
@@ -118,6 +128,8 @@ class Sandbox:
             dev.fiber_ports = set(names[-1:]) if len(names) > 2 else set()
         else:
             dev.fiber_ports = set()
+        if custom:
+            dev.fiber_ports = set(d["fiber_ports"]) if "fiber_ports" in d else self._custom_fiber(dev, custom)
         if "boot_s" in d:
             dev.boot_s = float(d["boot_s"])
         dev.level = d.get("level")
@@ -148,6 +160,95 @@ class Sandbox:
             self.cli(name, "enable", "configure terminal", "ip dhcp snooping",
                      "ip dhcp snooping vlan 1", "end")
         return dev
+
+    @staticmethod
+    def normalize_custom(c: dict, name: str = "") -> dict:
+        """Validate a custom-device definition ("stack") and fill defaults."""
+        def bad(msg, code, **p):
+            raise SandboxError(msg, code, **p)
+        label = str(c.get("label") or name or "").strip()
+        if not label or len(label) > 40:
+            bad("custom device needs a name of 1 to 40 characters", "custom_name")
+        icon = c.get("icon", "pc")
+        if icon not in CUSTOM_ICONS:
+            bad(f"unknown icon {icon}", "custom_icon", icon=icon)
+        role = c.get("role", "endpoint")
+        if role not in ("endpoint", "switch", "router"):
+            bad(f"unknown role {role}", "custom_role", role=role)
+        wifi = c.get("wifi", "none")
+        if wifi not in ("none", "client", "ap"):
+            bad(f"unknown wifi mode {wifi}", "custom_wifi", wifi=wifi)
+        ports = c.get("ports") or {}
+        rj = ports.get("rj45") or {}
+        fb = ports.get("fiber") or {}
+        n_fb = int(fb.get("count", 0))
+        n_rj = int(rj.get("count", 1 if role == "endpoint" and not n_fb and wifi == "none" else 0))
+        if not (0 <= n_rj <= 48 and 0 <= n_fb <= 8):
+            bad("port counts: RJ-45 0 to 48, fibre 0 to 8", "custom_ports")
+        for sp in (rj.get("speed", "1G"), fb.get("speed", "1G")):
+            if sp not in SPEEDS:
+                bad(f"unknown speed {sp}", "custom_speed", speed=sp)
+        if wifi == "client" and (n_rj or n_fb):
+            bad("a Wi-Fi client has no cable ports in this simulator", "custom_wifi_wired")
+        if wifi == "ap":
+            if role != "endpoint":
+                bad("an access point cannot also be a switch or router here", "custom_ap_role")
+            n_rj, n_fb = 1, 0
+        elif wifi == "none":
+            if role == "endpoint":
+                if n_rj + n_fb < 1:
+                    bad("add at least one network port", "custom_no_ports")
+                n_rj, n_fb = (1, 0) if n_rj else (0, 1)  # an endpoint has one NIC: copper or fibre
+            elif n_rj + n_fb < 2:
+                bad("a switch or router needs at least 2 ports", "custom_few_ports")
+        poe = c.get("poe") or {}
+        src = poe.get("source")
+        if src:
+            if role == "endpoint" or wifi != "none":
+                bad("only a switch or router can supply PoE", "poe_source_kind", device=label)
+            src = {"budget_w": float(src.get("budget_w", POE_SWITCH_BUDGET_W)), "port_max_w": float(src.get("port_max_w", POE_PORT_MAX_W))}
+        pd = poe.get("powered")
+        if pd:
+            if wifi == "client" or n_rj == 0:
+                bad("only a device with an RJ-45 port can take PoE", "custom_pd_port")
+            pd = {"class_w": float(pd.get("class_w", 15.4)), "draw_w": float(pd.get("draw_w", 8.0))}
+            pd["draw_w"] = min(pd["draw_w"], pd["class_w"])
+        return {"label": label, "icon": icon, "role": role, "wifi": wifi,
+                "ports": {"rj45": {"count": n_rj, "speed": rj.get("speed", "1G")},
+                          "fiber": {"count": n_fb, "speed": fb.get("speed", "1G")}},
+                "poe": {"source": src, "powered": pd},
+                "bluetooth": bool(c.get("bluetooth", False))}
+
+    @staticmethod
+    def _custom_to_spec(d: dict, c: dict) -> dict:
+        d = dict(d)
+        total = c["ports"]["rj45"]["count"] + c["ports"]["fiber"]["count"]
+        if c["wifi"] == "client":
+            d["_base"] = "wifi-client"
+        elif c["wifi"] == "ap":
+            d["_base"] = "ap"
+        else:
+            d["_base"] = {"endpoint": "host", "switch": "switch", "router": "router"}[c["role"]]
+            if d["_base"] != "host":
+                d["ports"] = total
+        src = c["poe"]["source"]
+        if src:
+            d.setdefault("poe_budget_w", src["budget_w"])
+            d.setdefault("poe_port_max_w", src["port_max_w"])
+        if c["poe"]["powered"]:
+            d.setdefault("power", "poe")
+            d.setdefault("poe_class_w", c["poe"]["powered"]["class_w"])
+            d.setdefault("poe_draw_w", c["poe"]["powered"]["draw_w"])
+        d["_c"] = c
+        return d
+
+    @staticmethod
+    def _custom_fiber(dev, c: dict):
+        names = [n for n, i in dev.interfaces.items() if i.parent is None]
+        nfb = c["ports"]["fiber"]["count"]
+        if dev.kind == "host":
+            return set(names[:1]) if nfb else set()
+        return set(names[-nfb:]) if nfb else set()
 
     def _setup_poe(self, dev, d: dict, role: str):
         """PoE source (switch) and powered-device (camera, phone, AP) settings."""
@@ -354,7 +455,10 @@ class Sandbox:
             if i.link:
                 o = i.link.other_end(i)
                 peer = f"{o.device.name}:{o.name}"
-            out.append({"name": iname, "medium": self.port_medium(dev, iname),
+            cu = getattr(dev, "custom", None)
+            med = self.port_medium(dev, iname)
+            speed = cu["ports"]["fiber" if med == "fiber" else "rj45"]["speed"] if cu else None
+            out.append({"name": iname, "medium": med, "speed": speed,
                         "occupied": i.link is not None, "peer": peer})
         return out
 
@@ -517,6 +621,8 @@ class Sandbox:
                  "level": getattr(dev, "level", None), "os": getattr(dev, "os", None)}
             if getattr(dev, "role", None):
                 e["kind"] = dev.role
+            if getattr(dev, "custom", None):
+                e["custom"] = dev.custom
             if dev.name in power["devices"] and power["devices"][dev.name]["mode"] == "poe":
                 e["power"] = power["devices"][dev.name]
             if dev.name in power["sources"]:
@@ -527,6 +633,66 @@ class Sandbox:
             placed.append(e)
         return {"devices": placed, "cables": cables, "wifi": wifi, "problems": self.problems,
                 "floorplan": self.floorplan}
+
+    # ------------------------------------------------------------- export
+    def export_spec(self) -> dict:
+        """Current scenario as a spec that ``from_spec`` accepts (save / open)."""
+        devices = []
+        for dev in self.net.devices.values():
+            role = getattr(dev, "role", None)
+            e = {"name": dev.name, "kind": role or dev.kind, **self.pos[dev.name]}
+            if getattr(dev, "custom", None):
+                e["custom"] = dev.custom
+            if dev.level is not None:
+                e["level"] = dev.level
+            if dev.os is not None:
+                e["os"] = dev.os
+            if dev.kind in ("switch", "router"):
+                e["ports"] = len([i for i in dev.interfaces.values() if i.parent is None])
+            if dev.kind == "homerouter":
+                e["dhcp_enabled"] = bool(dev.dhcp_enabled)
+                e["lan_ip"] = dev.lan_ip
+            if dev.kind == "host":
+                e["dhcp"] = bool(dev.dhcp_enabled)
+                if not dev.dhcp_enabled and dev.primary.ip:
+                    e["ip"], e["prefix"] = dev.primary.ip, int(dev.primary.prefix or 24)
+                    if dev.gateway:
+                        e["gateway"] = dev.gateway
+                if dev.services:
+                    e["services"] = sorted(dev.services)
+            if dev.kind == "ap":
+                e.update(band=dev.band, channel=dev.channel, tx_power=dev.tx_power,
+                         ssids={k: dict(v) for k, v in dev.ssids.items()})
+            if dev.kind == "wifi-client":
+                e["profiles"] = dict(dev.profiles)
+            if hasattr(dev, "boot_s"):
+                e["boot_s"] = dev.boot_s
+            e["fiber_ports"] = sorted(getattr(dev, "fiber_ports", ()))
+            pw = getattr(dev, "power", None)
+            if pw and (pw["mode"] == "poe" or role in ("ipcam", "ipphone", "custom")):
+                e.update(power=pw["mode"], poe_class_w=pw["class_w"], poe_draw_w=pw["draw_w"])
+            src = getattr(dev, "poe_src", None)
+            if src:
+                e.update(poe_budget_w=src["budget_w"], poe_port_max_w=src["port_max_w"])
+                if src["ports"] is not None:
+                    e["poe_ports"] = sorted(src["ports"])
+            if getattr(dev, "dhcp_pools", None):
+                e["dhcp_pools"] = {n: {"network": p.network, "prefix": p.prefix, "gateway": p.gateway, "dns": p.dns}
+                                   for n, p in dev.dhcp_pools.items()}
+            if dev.kind in ("switch", "router"):
+                lines = CLISession(dev, self.net)._running_config_lines()
+                lines = [l for l in lines if l not in ("enable", "configure terminal") and l != f"hostname {dev.name}"]
+                if lines:
+                    e["config"] = lines
+            devices.append(e)
+        cables = [{"a": c["a"], "a_if": c["a_if"], "b": c["b"], "b_if": c["b_if"], "type": c["type"],
+                   **({"route": c["route"]} if c["route"] else {}),
+                   **({"length_m": c["fixed_length"]} if c["fixed_length"] is not None else {})}
+                  for c in self.cables]
+        out = {"name": "Saved scenario", "floorplan": self.floorplan, "devices": devices, "cables": cables}
+        if self.policy:
+            out["policy"] = self.policy
+        return out
 
     # --------------------------------------------------------------- load
     @classmethod
