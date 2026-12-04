@@ -834,6 +834,42 @@ def sandbox_dhcp_config(body: dict, x_workspace: str | None = Header(default=Non
         body.get("interface", ""), body.get("gateway", ""), body.get("dns", "")))
 
 
+@app.post("/api/sandbox/mgmt")
+def sandbox_mgmt(body: dict, x_workspace: str | None = Header(default=None)):
+    """Managed switch: management VLAN, IP/prefix and default gateway."""
+    return _sb_do(x_workspace, lambda sb: sb.set_mgmt(
+        body["device"], body.get("vlan", 1), body.get("ip", ""), body.get("prefix", 24), body.get("gateway", "")))
+
+
+@app.post("/api/sandbox/switch_ping")
+def sandbox_switch_ping(body: dict, x_workspace: str | None = Header(default=None)):
+    """Managed switch: ping from its management IP. Returns the ping result plus the fresh state."""
+    out = {}
+    def go(sb):
+        out["ping"] = sb.ping_from(body["device"], body.get("dst", ""))
+    r = _sb_do(x_workspace, go)
+    if isinstance(r, dict):
+        r["ping"] = out.get("ping")
+    return r
+
+
+@app.post("/api/sandbox/vlan")
+def sandbox_vlan_add(body: dict, x_workspace: str | None = Header(default=None)):
+    return _sb_do(x_workspace, lambda sb: sb.add_vlan(body["device"], body["id"], body.get("name", "")))
+
+
+@app.post("/api/sandbox/vlan/delete")
+def sandbox_vlan_del(body: dict, x_workspace: str | None = Header(default=None)):
+    return _sb_do(x_workspace, lambda sb: sb.del_vlan(body["device"], body["id"]))
+
+
+@app.post("/api/sandbox/switchport")
+def sandbox_switchport(body: dict, x_workspace: str | None = Header(default=None)):
+    """Access/trunk mode, VLAN (native on a trunk) and allowed list of one switch port."""
+    return _sb_do(x_workspace, lambda sb: sb.set_switchport(
+        body["device"], body["interface"], body.get("mode", "access"), body.get("vlan", 1), body.get("allowed", "")))
+
+
 @app.post("/api/sandbox/power")
 def sandbox_power(body: dict, x_workspace: str | None = Header(default=None)):
     """PoE: set a device's power source ('poe' or 'adapter')."""

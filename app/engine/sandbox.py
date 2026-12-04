@@ -14,7 +14,7 @@ from typing import Dict, List, Optional, Tuple
 
 from . import Network, wireless
 from .cli import CLISession
-from .models import DhcpPool
+from .models import DhcpPool, Interface
 
 CABLE_TYPES: Dict[str, dict] = {
     "cat5e":    {"medium": "copper", "max_m": 100,   "label": "Cat5e copper"},
@@ -25,7 +25,7 @@ CABLE_TYPES: Dict[str, dict] = {
 ROUTING_FACTOR = 1.3  # a JSON cable with no drawn route: straight line x 1.3
 DEFAULT_PORTS = {"switch": 8, "router": 3}
 PREFIX = {"host": "PC", "switch": "SW", "router": "R", "homerouter": "HOME", "ap": "AP", "wifi-client": "WIFI",
-          "poeswitch": "PSW", "internet": "INET", "ipcam": "CAM", "ipphone": "PHONE", "custom": "DEV"}
+          "poeswitch": "PSW", "mswitch": "MSW", "internet": "INET", "ipcam": "CAM", "ipphone": "PHONE", "custom": "DEV"}
 
 # Power over Ethernet. class_w is what the switch reserves for the port (like a real
 # switch, it reserves by class, not by what the device really draws); draw_w is the
@@ -84,7 +84,7 @@ class Sandbox:
         if role == "custom":
             custom = self.normalize_custom(d.get("custom") or {}, d.get("name") or "")
             d = self._custom_to_spec(d, custom)
-        kind = {"poeswitch": "switch", "ipcam": "host", "ipphone": "host"}.get(role, role)
+        kind = {"poeswitch": "switch", "mswitch": "switch", "ipcam": "host", "ipphone": "host"}.get(role, role)
         if custom:
             kind = d["_base"]
         name = d.get("name") or self.next_name(role)
@@ -127,6 +127,9 @@ class Sandbox:
         else:
             raise SandboxError(f"unknown kind {kind}", "unknown_kind", kind=kind)
         self.pos[name] = {"x": x, "y": y}
+        if role == "mswitch":
+            dev.svi = Interface("Vlan1", enabled=True)
+            dev.svi.device = dev
         dev.role = role if role != kind else None
         dev.custom = custom
         self._setup_poe(dev, d, role)
@@ -514,6 +517,106 @@ class Sandbox:
         except ValueError as exc:
             raise SandboxError(f"bad address: {exc}", "bad_address")
         return (str(net.network_address), net.prefixlen, str(nh))
+
+    # ------------------------------------------------------ managed switch
+    def _mswitch(self, name: str):
+        dev = self.net.devices.get(name)
+        if dev is None or getattr(dev, "svi", None) is None:
+            raise SandboxError("this works on a Managed switch only", "no_mswitch", device=name)
+        return dev
+
+    def set_mgmt(self, name: str, vlan=1, ip: str = "", prefix=24, gateway: str = ""):
+        """Management VLAN, IP address and default gateway of a managed switch."""
+        dev = self._mswitch(name)
+        try:
+            vlan = int(vlan)
+            if not 1 <= vlan <= 4094:
+                raise ValueError
+        except (TypeError, ValueError):
+            raise SandboxError("VLAN id must be 1 to 4094", "bad_vlan")
+        ip, gateway = (ip or "").strip(), (gateway or "").strip()
+        try:
+            if ip:
+                net = ipaddress.ip_network(f"{ip}/{int(prefix)}", strict=False)
+                ipaddress.ip_address(ip)
+            if gateway:
+                gw = ipaddress.ip_address(gateway)
+                if ip and gw not in net:
+                    raise SandboxError("the gateway must be inside the management subnet", "gw_outside", gateway=gateway)
+        except SandboxError:
+            raise
+        except Exception as exc:
+            raise SandboxError(f"bad address: {exc}", "bad_address")
+        dev.svi.vlan, dev.svi.name = vlan, f"Vlan{vlan}"
+        dev.vlans.setdefault(vlan, f"VLAN{vlan:04d}")
+        if ip:
+            dev.svi.set_ip(ip, str(int(prefix)))
+        else:
+            dev.svi.ip = dev.svi.prefix = None
+        dev.gateway = gateway or None
+        dev.mgmt_arp.clear()
+
+    def ping_from(self, name: str, dst: str):
+        self._mswitch(name)
+        return self.net.switch_ping(name, (dst or "").strip(), count=4)
+
+    def _switch(self, name: str):
+        dev = self.net.devices.get(name)
+        if dev is None or dev.kind != "switch":
+            raise SandboxError("VLANs live on a switch", "no_switch", device=name)
+        return dev
+
+    def add_vlan(self, name: str, vid, vname: str = ""):
+        dev = self._switch(name)
+        try:
+            vid = int(vid)
+            if not 1 <= vid <= 4094:
+                raise ValueError
+        except (TypeError, ValueError):
+            raise SandboxError("VLAN id must be 1 to 4094", "bad_vlan")
+        vname = (vname or "").strip().replace(" ", "_")[:32] or f"VLAN{vid:04d}"
+        dev.vlans[vid] = vname if vid != 1 else "default"
+
+    def del_vlan(self, name: str, vid):
+        dev = self._switch(name)
+        vid = int(vid)
+        if vid == 1:
+            raise SandboxError("VLAN 1 cannot be deleted", "vlan1")
+        if any(i.vlan == vid for i in dev.interfaces.values()) or (getattr(dev, "svi", None) and dev.svi.vlan == vid):
+            raise SandboxError("this VLAN is still used by a port or the management interface", "vlan_in_use", vlan=vid)
+        dev.vlans.pop(vid, None)
+
+    def set_switchport(self, name: str, iface: str, mode: str = "access", vlan=1, allowed: str = ""):
+        """Access / trunk mode of one switch port. For a trunk `vlan` is the native VLAN and
+        `allowed` the allowed list ('' = all), e.g. '10,20,30-40'."""
+        dev = self._switch(name)
+        i = dev.get_interface(iface)
+        if i is None:
+            raise SandboxError("no such interface", "no_interface")
+        if mode not in ("access", "trunk"):
+            raise SandboxError("mode must be access or trunk", "bad_mode")
+        try:
+            vlan = int(vlan)
+            if not 1 <= vlan <= 4094:
+                raise ValueError
+            ids = None
+            if mode == "trunk" and (allowed or "").strip():
+                ids = set()
+                for tok in allowed.replace(" ", "").split(","):
+                    if "-" in tok:
+                        a, b = tok.split("-", 1)
+                        ids |= set(range(int(a), int(b) + 1))
+                    elif tok:
+                        ids.add(int(tok))
+                if not ids or any(not 1 <= v <= 4094 for v in ids):
+                    raise ValueError
+        except (TypeError, ValueError):
+            raise SandboxError("VLAN ids must be numbers from 1 to 4094 (for example 10,20,30-40)", "bad_vlan")
+        i.mode, i.vlan = mode, vlan
+        i.allowed_vlans = ids if mode == "trunk" else None
+        dev.vlans.setdefault(vlan, f"VLAN{vlan:04d}")
+        for v in (ids or ()):
+            dev.vlans.setdefault(v, f"VLAN{v:04d}")
 
     def set_route(self, name: str, network: str, prefix=24, next_hop: str = ""):
         """Add (or re-point) a static route. 0.0.0.0/0 is the default route."""
@@ -962,6 +1065,13 @@ class Sandbox:
                 e["nat"] = {"roles": {i.name: i.nat_role for i in dev.interfaces.values() if i.nat_role},
                             "rules": [dict(r) for r in dev.nat_dynamic],
                             "static": [[a2, b2] for a2, b2 in dev.nat_static]}
+            if dev.kind == "switch" and getattr(dev, "role", None) == "mswitch":
+                svi = dev.svi
+                e["mgmt"] = {"vlan": svi.vlan, "ip": svi.ip, "prefix": svi.prefix, "gateway": dev.gateway}
+                e["vlans"] = [{"id": v, "name": n} for v, n in sorted(dev.vlans.items())]
+                e["ports"] = [{"name": i.name, "mode": i.mode, "vlan": i.vlan,
+                               "allowed": None if i.allowed_vlans is None else sorted(i.allowed_vlans)}
+                              for i in dev.interfaces.values()]
             if dev.kind == "host":
                 e["addr_source"] = dev.addr_source
             if dev.kind == "internet":

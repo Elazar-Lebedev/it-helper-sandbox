@@ -392,6 +392,8 @@ class Network:
             return  # VLAN not allowed on this trunk
         ingress = self._bundle_rep(sw, iface)
         sw.mac_table[(vlan, frame.src_mac)] = ingress.name
+        if sw.svi is not None and self._mgmt_rx(sw, vlan, frame, capture, queue, ctx):
+            return  # addressed to the switch itself (its management IP)
         if isinstance(sw, HomeRouter) and iface.name.startswith("LAN"):
             self._homerouter_rx(sw, iface, frame, capture, queue, ctx)  # built-in router/DHCP (frame still bridges on)
 
@@ -434,6 +436,99 @@ class Network:
             # Tag on egress trunk ports, strip the tag on access ports.
             out.vlan = vlan if port.mode == "trunk" else None
             self._transmit(port, out, capture, queue, ctx)
+
+    # ------------------------------------------------- managed switch (SVI)
+    def _mgmt_send(self, sw: Switch, vlan: int, frame: Frame, capture, queue, ctx) -> None:
+        """Send a frame the switch itself originates (management IP) into `vlan`."""
+        def carries(p: Interface) -> bool:
+            if not p.forwarding:
+                return False
+            if p.mode == "trunk":
+                return p.allowed_vlans is None or vlan in p.allowed_vlans
+            return p.vlan == vlan
+        known = None if frame.is_broadcast() else sw.mac_table.get((vlan, frame.dst_mac))
+        ports = [sw.interfaces[known]] if known and known in sw.interfaces and carries(sw.interfaces[known]) \
+            else [p for p in sw.interfaces.values() if carries(p)]
+        seen: Dict[str, Interface] = {}
+        for p in ports:
+            seen.setdefault(self._bundle_rep(sw, p).name, self._bundle_rep(sw, p))
+        for port in seen.values():
+            out = copy.copy(frame)
+            out.vlan = vlan if port.mode == "trunk" else None
+            self._transmit(port, out, capture, queue, ctx)
+
+    def _mgmt_rx(self, sw: Switch, vlan: int, frame: Frame, capture, queue, ctx) -> bool:
+        """Management plane of a managed switch. True = the frame was for the switch (not forwarded)."""
+        svi = sw.svi
+        if svi is None or not svi.enabled or svi.vlan != vlan or not svi.ip:
+            return False
+        if frame.ethertype == ETHERTYPE_ARP:
+            arp = frame.payload
+            if arp.operation == ARP_REQUEST and arp.target_ip == svi.ip:
+                reply = ArpPacket(ARP_REPLY, svi.mac, svi.ip, arp.sender_ip, arp.sender_mac)
+                self._mgmt_send(sw, vlan, Frame(svi.mac, arp.sender_mac, reply, ETHERTYPE_ARP), capture, queue, ctx)
+                return False  # the broadcast itself still floods on
+            if arp.operation == ARP_REPLY and frame.dst_mac == svi.mac:
+                sw.mgmt_arp[arp.sender_ip] = arp.sender_mac
+                return True
+            return False
+        if frame.ethertype != ETHERTYPE_IPV4 or frame.dst_mac != svi.mac:
+            return False
+        ip = frame.payload
+        kind = getattr(ip.payload, "icmp_type", None)
+        if kind == ICMP_ECHO_REQUEST and ip.dst_ip == svi.ip:
+            m = ip.payload
+            rep = IpPacket(svi.ip, ip.src_ip, PROTO_ICMP, IcmpMessage(ICMP_ECHO_REPLY, m.identifier, m.sequence))
+            self._mgmt_send(sw, vlan, Frame(svi.mac, frame.src_mac, rep, ETHERTYPE_IPV4), capture, queue, ctx)
+        elif kind == ICMP_ECHO_REPLY:
+            ctx.setdefault("mgmt_replies", []).append(ip)
+        return True
+
+    def switch_ping(self, name: str, dst_ip: str, count: int = 4) -> dict:
+        sw = self.devices.get(name)
+        svi = getattr(sw, "svi", None)
+        if svi is None:
+            return {"ok": False, "error": f"{name} has no management interface"}
+        if not svi.enabled or not svi.ip:
+            return {"ok": False, "error": f"{name}: management interface has no IP or is shut down"}
+        try:
+            ipaddress.ip_address(dst_ip)
+        except ValueError:
+            return {"ok": False, "error": f"bad address {dst_ip}"}
+        self.compute_spanning_tree()
+        net = svi.network
+        if dst_ip == svi.ip:
+            hop = dst_ip
+        elif net is not None and ipaddress.ip_address(dst_ip) in net:
+            hop = dst_ip
+        elif sw.gateway:
+            hop = sw.gateway
+        else:
+            return {"ok": False, "error": f"{name}: destination is outside the management subnet and no default gateway is set"}
+        results = []
+        for seq in range(1, count + 1):
+            ctx = {"echo_replies": [], "step": [0]}
+            capture: List[CaptureEntry] = []
+            queue: deque = deque()
+            if dst_ip == svi.ip:
+                results.append({"seq": seq, "reply": True})
+                continue
+            if hop not in sw.mgmt_arp:
+                arp = ArpPacket(ARP_REQUEST, svi.mac, svi.ip, hop)
+                self._mgmt_send(sw, svi.vlan, Frame(svi.mac, BROADCAST_MAC, arp, ETHERTYPE_ARP), capture, queue, ctx)
+                self._run(queue, capture, ctx)
+            mac = sw.mgmt_arp.get(hop)
+            got = False
+            if mac:
+                echo = IpPacket(svi.ip, dst_ip, PROTO_ICMP, IcmpMessage(ICMP_ECHO_REQUEST, 1, seq))
+                self._mgmt_send(sw, svi.vlan, Frame(svi.mac, mac, echo, ETHERTYPE_IPV4), capture, queue, ctx)
+                self._run(queue, capture, ctx)
+                got = any(r.dst_ip == svi.ip and r.src_ip == dst_ip and r.payload.sequence == seq
+                          for r in ctx.get("mgmt_replies", []))
+            results.append({"seq": seq, "reply": got})
+        received = sum(1 for r in results if r["reply"])
+        return {"ok": True, "src": name, "dst": dst_ip, "sent": count, "received": received,
+                "loss_pct": round(100 * (count - received) / count, 1), "results": results}
 
     def _snoop_inspect(self, sw: Switch, iface: Interface, frame: Frame, vlan: int) -> bool:
         """DHCP snooping, dynamic ARP inspection and IP source guard.

@@ -41,6 +41,7 @@ const ICON = {
   host: '<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M9 20h6M12 16v4"/>', switch: '<rect x="2.5" y="8" width="19" height="8" rx="1.5"/><path d="M6 12h.01M10 12h.01M14 12h.01M18 12h.01"/>',
   router: '<circle cx="12" cy="12" r="8"/><path d="M12 7v10M7 12h10"/>', ap: '<path d="M5 10a10 10 0 0 1 14 0M8 13a6 6 0 0 1 8 0"/><circle cx="12" cy="17" r="1.5"/>',
   "wifi-client": '<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/>',
+  mswitch: '<rect x="2.5" y="10" width="19" height="8" rx="1.5"/><path d="M6 14h.01M10 14h.01M14 14h.01"/><circle cx="18" cy="5.5" r="1.8"/><path d="M18 2.5v1M18 7.5v1M15.4 4l.9.5M20.6 7l-.9-.5M15.4 7l.9-.5M20.6 4l-.9.5"/>',
   poeswitch: '<rect x="2.5" y="9" width="19" height="8" rx="1.5"/><path d="M6 13h.01M10 13h.01M14 13h.01"/><path d="M18.5 3.5l-2.5 3.5h3l-2.5 3.5"/>',
   ipcam: '<circle cx="12" cy="10" r="6.5"/><circle cx="12" cy="10" r="2.2"/><path d="M8.5 20h7M12 16.5V20"/>',
   ipphone: '<rect x="5" y="4" width="14" height="16" rx="2"/><path d="M8 8h8M9 12h.01M12 12h.01M15 12h.01M9 15.5h.01M12 15.5h.01M15 15.5h.01"/>' };
@@ -59,7 +60,7 @@ const log = (t) => { $("out").textContent += t + "\n"; $("out").scrollTop = 1e9;
 
 function boot() {
   const LP = setLang(QS.get("lang") || localStorage.getItem("sbx-lang") || ((navigator.language || "en").slice(0, 2) === "ru" ? "ru" : "en"));
-  $("pal").innerHTML = ["host", "switch", "poeswitch", "router", "homerouter", "ap", "ipcam", "ipphone", "wifi-client", "internet"].map((k) => `<div class="pal-i" data-k="${k}"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#7fc4ff" stroke-width="1.6">${ICON[k]}</svg><span></span></div>`).join("");
+  $("pal").innerHTML = ["host", "switch", "mswitch", "poeswitch", "router", "homerouter", "ap", "ipcam", "ipphone", "wifi-client", "internet"].map((k) => `<div class="pal-i" data-k="${k}"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#7fc4ff" stroke-width="1.6">${ICON[k]}</svg><span></span></div>`).join("");
   buildCustomPalette(); initCustom();
   document.querySelectorAll(".pal-i[data-k]").forEach((el) => el.addEventListener("pointerdown", (e) => startPaletteDrag(e, el.dataset.k)));
   $("ctypes").innerHTML = Object.entries(CT).map(([k, v]) => `<div class="ct" data-t="${k}"><i style="border-color:${v.c}"></i><div><b></b><small></small></div></div>`).join("");
@@ -349,8 +350,24 @@ function inspect() {
       `<div class="kv" data-tip="tip.nat.form">ACL <input id="nt-acl" value="1" size="4" style="width:44px"> → <select id="nt-if">${ifs.filter((i) => i.ip).map((i) => `<option>${i.name}</option>`).join("")}</select> <label data-tip="tip.nat.ov"><input type="checkbox" id="nt-ov" checked> overload</label></div>` +
       `<button class="btn" id="nt-add">${t("nat.add")}</button><div class="muted small">${t("nat.hint")}</div>`;
   }
+  let mg = "", vl = "", pt = "";
+  if (r.mgmt) {
+    const m = r.mgmt, nv = (r.vlans || []).map((x) => x.id);
+    mg = `<div class="kv" data-tip="tip.mgmt.vlan"><b>${t("mgmt.vlan")}</b><select id="mg-v">${nv.map((v) => `<option value="${v}"${v === m.vlan ? " selected" : ""}>${v}</option>`).join("")}</select></div>` +
+      `<div class="kv" data-tip="tip.mgmt.ip"><b>${t("mgmt.ip")}</b><input id="mg-ip" value="${esc(m.ip || "")}" placeholder="10.0.10.2" size="14" style="width:112px"> /<input id="mg-pf" value="${m.prefix || 24}" style="width:34px"></div>` +
+      `<div class="kv" data-tip="tip.mgmt.gw"><b>${t("mgmt.gw")}</b><input id="mg-gw" value="${esc(m.gateway || "")}" placeholder="10.0.10.1" size="14" style="width:112px"></div>` +
+      `<button class="btn" id="mg-set" data-tip="tip.mgmt.apply">${t("mgmt.apply")}</button>` +
+      `<div class="kv" data-tip="tip.mgmt.ping" style="margin-top:8px"><b>${t("mgmt.ping")}</b><input id="mg-pd" placeholder="10.0.10.1" size="14" style="width:112px"> <button class="btn" id="mg-pb" data-tip="tip.mgmt.ping">${t("mgmt.ping.go")}</button></div><div class="muted small">${t("mgmt.hint")}</div>`;
+    vl = `<div class="kv small" data-tip="tip.vlan.list">` + (r.vlans || []).map((x) => `<div><b>${x.id}</b> ${esc(x.name)}${x.id === 1 ? "" : ` <button class="btn mini" data-vldel="${x.id}" data-tip="tip.vldel">✕</button>`}</div>`).join("") + `</div>` +
+      `<div class="kv" data-tip="tip.vlan.form"><input id="vl-id" placeholder="10" size="4" style="width:44px"> <input id="vl-nm" placeholder="OT" size="10"></div><button class="btn" id="vl-add" data-tip="tip.vlan.form">${t("vlan.add")}</button>`;
+    pt = `<div class="muted small">${t("ports.hint")}</div>` + (r.ports || []).map((x) => `<div class="kv small prow" data-pn="${x.name}"><b>${shortIf(x.name)}</b>${peerOf(x.name) ? "→ " + esc(peerOf(x.name)) : `<span class="muted">${t("insp.nocable")}</span>`} ` +
+      `<select class="pt-m" data-tip="tip.port.mode"><option value="access"${x.mode === "access" ? " selected" : ""}>access</option><option value="trunk"${x.mode === "trunk" ? " selected" : ""}>trunk</option></select> ` +
+      `<input class="pt-v" value="${x.vlan}" size="4" style="width:44px" data-tip="${x.mode === "trunk" ? "tip.port.native" : "tip.port.vlan"}"> ` +
+      `<input class="pt-a" value="${x.allowed ? x.allowed.join(",") : ""}" placeholder="${t("port.all")}" size="9" data-tip="tip.port.allowed"${x.mode === "trunk" ? "" : " hidden"}> ` +
+      `<button class="btn mini pt-s" data-tip="tip.port.apply">OK</button></div>`).join("");
+  }
   const pw = poeBlock(r), st = customBlock(r);
-  b.innerHTML = sect("props", "sec.props", "tip.sec.props", props) + sect("net", "sec.net", "tip.sec.net", net) + sect("dhcpcfg", "sec.dhcp", "tip.sec.dhcp", dh) + sect("routes", "sec.routes", "tip.sec.routes", rt, false) + sect("nat", "sec.nat", "tip.sec.nat", nt, false) + sect("power", "sec.power", "tip.sec.power", pw) + sect("stack", "sec.stack", "tip.sec.stack", st, false) + `<button class="btn danger" id="deld">${t("insp.rmdev")}</button>`;
+  b.innerHTML = sect("props", "sec.props", "tip.sec.props", props) + sect("net", "sec.net", "tip.sec.net", net) + sect("dhcpcfg", "sec.dhcp", "tip.sec.dhcp", dh) + sect("routes", "sec.routes", "tip.sec.routes", rt, false) + sect("nat", "sec.nat", "tip.sec.nat", nt, false) + sect("mgmt", "sec.mgmt", "tip.sec.mgmt", mg) + sect("vlans", "sec.vlans", "tip.sec.vlans", vl, false) + sect("ports", "sec.ports", "tip.sec.ports", pt) + sect("power", "sec.power", "tip.sec.power", pw) + sect("stack", "sec.stack", "tip.sec.stack", st, false) + `<button class="btn danger" id="deld">${t("insp.rmdev")}</button>`;
   if ($("pmode")) $("pmode").onclick = () => act("/sandbox/power", { device: sel, mode: $("pmode").dataset.to });
   if ($("pbset")) $("pbset").onclick = () => act("/sandbox/poe_budget", { device: sel, budget_w: +$("pbw").value });
   $("deld").onclick = () => { const n = sel; sel = null; act("/sandbox/device/delete", { name: n }); };
@@ -364,6 +381,13 @@ function inspect() {
       // typing a range on an interface where DHCP is still off means "turn it on with this range"
       const en = $("dh-en").checked || (!!x && !x.enabled && !!(a || b2)), keep = sel;
       if (await act("/sandbox/dhcp_config", { device: keep, interface: $("dh-if") ? $("dh-if").value : "", enabled: en, start: a, end: b2 })) { toast(t(en ? "dhcp.saved" : "dhcp.saved_off")); refreshDhcp(); } }; }
+  if ($("mg-set")) $("mg-set").onclick = async () => { if (await act("/sandbox/mgmt", { device: sel, vlan: +$("mg-v").value, ip: $("mg-ip").value.trim(), prefix: +$("mg-pf").value, gateway: $("mg-gw").value.trim() })) toast(t("mgmt.saved")); };
+  if ($("mg-pb")) $("mg-pb").onclick = async () => { const dst = $("mg-pd").value.trim(), src = sel; try { const x = await api("POST", "/sandbox/switch_ping", { device: src, dst }); apply(x); const q = x.ping || {}; log(q.ok ? t("mgmt.ping.res", { src, dst, ok: q.received, n: q.sent }) : `${src}: ${q.error || ""}`); toast(q.ok ? t(q.received ? "mgmt.ping.ok" : "mgmt.ping.fail", { dst }) : (q.error || "")); } catch (e) { toast(e.message); } };
+  if ($("vl-add")) $("vl-add").onclick = () => act("/sandbox/vlan", { device: sel, id: +$("vl-id").value, name: $("vl-nm").value.trim() });
+  b.querySelectorAll("[data-vldel]").forEach((x) => x.onclick = () => act("/sandbox/vlan/delete", { device: sel, id: +x.dataset.vldel }));
+  b.querySelectorAll(".prow").forEach((row) => { const m = row.querySelector(".pt-m"), a = row.querySelector(".pt-a"), v = row.querySelector(".pt-v");
+    m.onchange = () => { a.hidden = m.value !== "trunk"; v.dataset.tip = m.value === "trunk" ? "tip.port.native" : "tip.port.vlan"; };
+    row.querySelector(".pt-s").onclick = () => act("/sandbox/switchport", { device: sel, interface: row.dataset.pn, mode: m.value, vlan: +v.value, allowed: a.value.trim() }); });
   if ($("rt-add")) $("rt-add").onclick = () => act("/sandbox/route", { device: sel, network: $("rt-net").value.trim(), prefix: +$("rt-pfx").value, next_hop: $("rt-gw").value.trim() });
   b.querySelectorAll("[data-rtdel]").forEach((x) => x.onclick = () => { const r0 = (r.routes || [])[+x.dataset.rtdel]; if (r0) act("/sandbox/route/delete", { device: sel, network: r0.network, prefix: r0.prefix, next_hop: r0.via }); });
   b.querySelectorAll(".nat-role").forEach((x) => x.onchange = () => act("/sandbox/nat", { device: sel, interface: x.dataset.if, role: x.value }));

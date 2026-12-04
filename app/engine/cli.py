@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 USER, PRIV, CONFIG, CONFIG_IF = "user", "priv", "config", "config-if"
 CONFIG_DHCP, CONFIG_ROUTER = "config-dhcp", "config-router"
 CONFIG_ACL = "config-acl"
+CONFIG_VLAN = "config-vlan"
 
 
 def _is_ipv4(token: str) -> bool:
@@ -118,6 +119,7 @@ class CLISession:
         self.iface = None  # selected interface in config-if
         self.pool = None  # selected DHCP pool in config-dhcp
         self.acl_name = None  # selected ACL in config-acl
+        self.vlan_id = None  # selected VLAN in config-vlan
         self.router_proto = "ospf"  # protocol of the current config-router block
 
     # --------------------------------------------------------------- prompt
@@ -132,6 +134,8 @@ class CLISession:
             return f"{h}(config)#"
         if self.mode == CONFIG_IF:
             return f"{h}(config-if)#"
+        if self.mode == CONFIG_VLAN:
+            return f"{h}(config-vlan)#"
         if self.mode == CONFIG_DHCP:
             return f"{h}(dhcp-config)#"
         if self.mode == CONFIG_ROUTER:
@@ -157,7 +161,7 @@ class CLISession:
         parts = line.split()
         head = parts[0].lower()
 
-        _config_modes = (CONFIG, CONFIG_IF, CONFIG_DHCP, CONFIG_ROUTER, CONFIG_ACL)
+        _config_modes = (CONFIG, CONFIG_IF, CONFIG_DHCP, CONFIG_ROUTER, CONFIG_ACL, CONFIG_VLAN)
         # universal navigation
         if head in ("exit", "quit"):
             return self._exit()
@@ -178,6 +182,8 @@ class CLISession:
                 return self._priv(parts)
             if self.mode == CONFIG:
                 return self._config(parts)
+            if self.mode == CONFIG_VLAN:
+                return self._config_vlan(parts)
             if self.mode == CONFIG_IF:
                 return self._config_if(parts)
             if self.mode == CONFIG_DHCP:
@@ -192,7 +198,7 @@ class CLISession:
 
     # ----------------------------------------------------------------- modes
     def _exit(self) -> str:
-        if self.mode in (CONFIG_IF, CONFIG_DHCP, CONFIG_ROUTER, CONFIG_ACL):
+        if self.mode in (CONFIG_IF, CONFIG_DHCP, CONFIG_ROUTER, CONFIG_ACL, CONFIG_VLAN):
             self.mode = CONFIG
             self.iface = None
             self.pool = None
@@ -254,7 +260,12 @@ class CLISession:
                 raise ValueError("vlan database only valid on a switch")
             if len(parts) < 2 or not parts[1].isdigit():
                 raise ValueError("Incomplete command")
-            self.device.vlans.setdefault(int(parts[1]), f"VLAN{int(parts[1]):04d}")
+            vid = int(parts[1])
+            if not 1 <= vid <= 4094:
+                raise ValueError("VLAN id must be 1-4094")
+            self.device.vlans.setdefault(vid, f"VLAN{vid:04d}")
+            self.vlan_id = vid
+            self.mode = CONFIG_VLAN
             return ""
         if cmd == "router":
             return self._router_proto(parts)
@@ -267,6 +278,21 @@ class CLISession:
             if len(parts) < 2:
                 raise ValueError("Incomplete command")
             name = " ".join(parts[1:])
+            mv = re.match(r"^vlan\s*(\d+)$", name, re.I)
+            if mv and isinstance(self.device, Switch):
+                if self.device.svi is None:
+                    raise ValueError("this is an unmanaged switch: no management interface (use the Managed switch)")
+                vid = int(mv.group(1))
+                if not 1 <= vid <= 4094:
+                    raise ValueError("VLAN id must be 1-4094")
+                if vid != self.device.svi.vlan:
+                    self.device.mgmt_arp.clear()
+                self.device.svi.vlan = vid
+                self.device.svi.name = f"Vlan{vid}"
+                self.device.vlans.setdefault(vid, f"VLAN{vid:04d}")
+                self.iface = self.device.svi
+                self.mode = CONFIG_IF
+                return ""
             iface = self.device.get_interface(name)
             m = re.match(r"^(.*)\.(\d+)$", name.replace(" ", ""))
             if iface is None and isinstance(self.device, Router) and m:
@@ -284,6 +310,17 @@ class CLISession:
         if cmd == "no":
             return self._config_no(parts)
         return "% Invalid input - type ? for a list of commands"
+
+    def _config_vlan(self, parts):
+        cmd = _match(parts[0], "name", "no")
+        if cmd == "name":
+            if len(parts) < 2:
+                raise ValueError("Incomplete command")
+            self.device.vlans[self.vlan_id] = parts[1]
+            return ""
+        # like real IOS: any other global command works straight from the vlan block
+        self.mode = CONFIG
+        return self._config(parts)
 
     def _config_ip(self, parts):
         if len(parts) >= 3 and _match(parts[1], "default-gateway") == "default-gateway":
@@ -888,8 +925,15 @@ class CLISession:
     def _ping(self, parts):
         if len(parts) < 2:
             raise ValueError("Incomplete command")
+        if isinstance(self.device, Switch) and self.device.svi is not None:
+            res = self.network.switch_ping(self.device.name, parts[1], count=4)
+            if not res["ok"]:
+                return f"% {res['error']}"
+            dots = "".join("!" if r["reply"] else "." for r in res["results"])
+            return (f"Pinging {parts[1]} with 4 packets:\n{dots}\n"
+                    f"Success rate is {100 - res['loss_pct']:.0f} percent ({res['received']}/{res['sent']})")
         if not isinstance(self.device, Host):
-            return "% ping is only supported from hosts in this simulator"
+            return "% ping is only supported from hosts in this simulator (a managed switch can ping from its management IP)"
         if ":" in parts[1]:  # IPv6 target
             res = self.network.ping6(self.device.name, parts[1], count=4)
             if not res["ok"]:
@@ -997,6 +1041,8 @@ class CLISession:
             return self._show_spanning_tree()
         if what.startswith("vlan"):
             return self._show_vlan()
+        if what.startswith("int") and len(parts) >= 3 and parts[2].startswith("trunk"):
+            return self._show_interfaces_trunk()
         if what.startswith("mac"):
             return self._show_mac_table()
         if what.startswith("arp"):
@@ -1014,6 +1060,10 @@ class CLISession:
             status = "up" if i.enabled else "administratively down"
             proto = "up" if i.is_up else "down"
             rows.append(f"{i.name:<22} {ip:<15} {status:<9} {proto}")
+        svi = getattr(self.device, "svi", None)
+        if svi is not None:
+            rows.append(f"{svi.name:<22} {(svi.ip or 'unassigned'):<15} {('up' if svi.enabled else 'administratively down'):<9} "
+                        f"{'up' if svi.enabled and svi.ip else 'down'}")
         return "\n".join(rows)
 
     def _show_ip_route(self):
@@ -1361,6 +1411,16 @@ class CLISession:
             rows.append(f"{i.name:<19} {role:<5} {sts}")
         return "\n".join(rows)
 
+    def _show_interfaces_trunk(self):
+        if not isinstance(self.device, Switch):
+            return "% Not a switch"
+        rows = ["Port        Mode   Native  Allowed VLANs"]
+        for i in self.device.interfaces.values():
+            if i.mode == "trunk":
+                allowed = "all" if i.allowed_vlans is None else ",".join(str(v) for v in sorted(i.allowed_vlans))
+                rows.append(f"{i.name:<11} on     {i.vlan:<7} {allowed}")
+        return "\n".join(rows) if len(rows) > 1 else "(no trunk ports)"
+
     def _show_vlan(self):
         if not isinstance(self.device, Switch):
             return "% Not a switch"
@@ -1470,6 +1530,9 @@ class CLISession:
             for vid, vname in sorted(dev.vlans.items()):
                 if vid != 1:
                     cmds.append(f"vlan {vid}")
+                    if vname != f"VLAN{vid:04d}":
+                        cmds.append(f"name {vname}")
+                    cmds.append("exit")
         for i in dev.interfaces.values():
             cmds.append(f"interface {i.name}")
             if isinstance(dev, Switch):
@@ -1487,6 +1550,14 @@ class CLISession:
             cmds.extend(self._iface_sec_lines(i))
             cmds.append("no shutdown" if i.enabled else "shutdown")
             cmds.append("exit")
+        if isinstance(dev, Switch) and dev.svi is not None:
+            cmds.append(f"interface vlan {dev.svi.vlan}")
+            if dev.svi.ip:
+                cmds.append(f"ip address {dev.svi.ip} {ipaddress.IPv4Network(f'0.0.0.0/{dev.svi.prefix}').netmask}")
+            cmds.append("no shutdown" if dev.svi.enabled else "shutdown")
+            cmds.append("exit")
+            if dev.gateway:
+                cmds.append(f"ip default-gateway {dev.gateway}")
         cmds.extend(self._security_defs())
         if isinstance(dev, Host) and dev.gateway:
             cmds.append(f"ip default-gateway {dev.gateway}")

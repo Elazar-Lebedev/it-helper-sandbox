@@ -251,6 +251,10 @@ class Switch(Device):
         # 802.1X: global enable + local user database for supplicant auth
         self.dot1x_system: bool = False
         self.aaa_users: Dict[str, str] = {}
+        # --- managed switch: management interface (SVI "Vlan N"), default gateway, ARP cache ---
+        self.svi: Optional[Interface] = None
+        self.gateway: Optional[str] = None
+        self.mgmt_arp: Dict[str, str] = {}
 
     @property
     def bridge_id(self) -> tuple:

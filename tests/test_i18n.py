@@ -31,7 +31,7 @@ def test_every_tooltip_key_exists_in_both_languages():
     ru = json.loads((D / "i18n" / "ru.json").read_text())
     src = (D / "sandbox.js").read_text() + (D / "index.html").read_text()
     used = {k for k in re.findall(r'"(tip\.[a-zA-Z0-9_.\-]+)"', src) if not k.endswith(".")}
-    used |= {f"tip.kind.{k}" for k in ("host", "switch", "router", "homerouter", "ap", "wifi-client")}
+    used |= {f"tip.kind.{k}" for k in ("host", "switch", "mswitch", "router", "homerouter", "ap", "wifi-client")}
     used |= {f"tip.ct.{k}" for k in ("cat5e", "cat6", "fiber_mm", "fiber_sm")}
     for k in used:
         assert k in en and k in ru and en[k].strip() and ru[k].strip(), k
