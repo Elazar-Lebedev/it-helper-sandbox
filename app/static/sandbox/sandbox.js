@@ -6,7 +6,7 @@ const t = (k, v = {}) => String((DICT[k] ?? (EN && EN[k]) ?? k)).replace(/\{(\w+
 async function setLang(l) {
   EN = EN || await (await fetch("/static/sandbox/i18n/en.json")).json();
   DICT = l === "en" ? EN : await (await fetch(`/static/sandbox/i18n/${l}.json`)).json(); LANG = l; localStorage.setItem("sbx-lang", l); document.documentElement.lang = l;
-  $("lang").value = l; applyStatic(); if ($('cpal')) buildCustomPalette(); setLegend(); badge(); hint(); if (rep) { draw(); issues(); inspect(); renderAudit(); }
+  $("lang").value = l; applyStatic(); if (window.refreshPanelTips) refreshPanelTips(); if ($("cpal")) buildCustomPalette(); setLegend(); badge(); hint(); if (rep) { draw(); issues(); inspect(); renderAudit(); }
 }
 function applyStatic() {
   document.querySelectorAll("[data-i18n]").forEach((e) => e.textContent = t(e.dataset.i18n));
@@ -198,7 +198,7 @@ function draw() {
   rep.cables.forEach((c) => { const col = c.power_off ? "#8a93a0" : c.ok ? CT[c.type].c : "#ff5d6c", pts = c.points.map((q) => `${X(q.x)},${Y(q.y)}`).join(" ");
     const isSel = selCable && selCable.a === c.a && selCable.a_if === c.a_if;
     svgEl("polyline", { points: pts, fill: "none", stroke: col, "stroke-width": (c.medium === "fiber" ? 3.4 : 2.4) + (isSel ? 2 : 0), "stroke-dasharray": c.power_off ? "3 5" : c.ok ? "" : "8 6", "stroke-linejoin": "round", "pointer-events": "none" }, g);
-    const hit = svgEl("polyline", { class: "cab", points: pts, fill: "none", stroke: "transparent", "stroke-width": 12, style: "cursor:pointer" }, g); hit.addEventListener("pointerdown", (e) => { e.stopPropagation(); if (mode === "select") { selCable = c; sel = null; inspect(); draw(); } });
+    const hit = svgEl("polyline", { class: "cab", points: pts, fill: "none", stroke: "transparent", "stroke-width": 12, style: "cursor:pointer" }, g); hit.addEventListener("pointerdown", (e) => { e.stopPropagation(); if (mode === "select") { selCable = c; sel = null; window.openRight && window.openRight(); inspect(); draw(); } });
     c.route.forEach((w) => svgEl("circle", { cx: X(w.x), cy: Y(w.y), r: 3.5, fill: col, "pointer-events": "none" }, g));
     const mid = midpoint(c.points), t = svgEl("text", { x: X(mid.x), y: Y(mid.y) - 5, "text-anchor": "middle", class: "tip", "pointer-events": "none", style: c.ok ? "" : "fill:#ff8d99!important" }, g); t.textContent = `${c.length_m} m`; });
   if (draft) { const a = pos(draft.a), pts = [{ x: a.x, y: a.y }, ...draft.wp]; if (draft.cur) pts.push(draft.cur); const len = plen(pts), over = len > CT[cableType].max, col = over ? "#ff5d6c" : CT[cableType].c;
@@ -249,7 +249,7 @@ async function onUp(e) {
   if (pan) { const p = pan; pan = null; if (!p.moved) tapFloor(e); return; }
   if (!drag) return; const d = drag; drag = null;
   if (d.moved) { const p = pos(d.name); await act("/sandbox/move", { name: d.name, x: p.x, y: p.y }); }
-  else { sel = d.name; selCable = null; $("cdev").textContent = "· " + d.name; $("cin").disabled = false; try { $("prompt").textContent = (await api("GET", `/cli/${d.name}/prompt`)).prompt; } catch (_) {} inspect(); draw(); }
+  else { sel = d.name; selCable = null; window.openRight && window.openRight(); $("cdev").textContent = "· " + d.name; $("cin").disabled = false; try { $("prompt").textContent = (await api("GET", `/cli/${d.name}/prompt`)).prompt; } catch (_) {} inspect(); draw(); }
 }
 async function onDeviceClick(n, e) {
   if (mode === "ping") { if (!pingSrc) { pingSrc = n; hint(); return; } const ip = firstIp(n); if (!ip) { log(t("log.noip", { dev: n })); } else { const r = await api("POST", "/ping", { src: pingSrc, dst: ip, count: 4 }); log(r.error ? t("log.pingerr", { src: pingSrc, dst: n, ip, err: r.error }) : t("log.ping", { src: pingSrc, dst: n, ip, ok: r.received, sent: r.sent })); } pingSrc = null; hint(); }
@@ -488,4 +488,15 @@ function initCustom() {
   $("openf").onchange = async () => { const f = $("openf").files[0]; $("openf").value = ""; if (!f) return; let spec; try { spec = JSON.parse(await f.text()); } catch { toast(t("err.bad_file")); return; }
     try { view = { z: 1, px: 0, py: 0 }; apply(await api("POST", "/sandbox/load", spec)); sel = selCable = null; $("out").textContent = ""; setMode("select"); toast(t("file.opened", { name: f.name })); } catch (e) { toast(e.message); } };
 }
-boot(); initTips(); initFold();
+function initPanels() {
+  const st = (() => { try { return JSON.parse(localStorage.getItem("sbx-panels") || "{}"); } catch { return {}; } })();
+  const set = (side, closed, keep) => { st[side] = closed; if (!keep) localStorage.setItem("sbx-panels", JSON.stringify(st));
+    const el = $(side === "L" ? "palette" : "side"), h = $("hd" + side); el.classList.toggle("col", closed);
+    h.textContent = (side === "L") === closed ? "›" : "‹"; h.dataset.tip = closed ? (side === "L" ? "tip.panel.open_l" : "tip.panel.open_r") : (side === "L" ? "tip.panel.close_l" : "tip.panel.close_r");
+    h.setAttribute("aria-label", t(h.dataset.tip)); h.setAttribute("aria-expanded", String(!closed)); };
+  ["L", "R"].forEach((s) => { set(s, !!st[s], true); $("hd" + s).onclick = () => set(s, !st[s]); });
+  window.openRight = () => { if (st.R) set("R", false); };
+  window.refreshPanelTips = () => ["L", "R"].forEach((s) => set(s, !!st[s], true));
+  $("palette").addEventListener("transitionend", () => rep && draw()); $("side").addEventListener("transitionend", () => rep && draw());
+}
+boot(); initTips(); initFold(); initPanels();

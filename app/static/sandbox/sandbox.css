@@ -100,3 +100,12 @@ header #bSave,header #bOpen{background:#10283a;border:1px solid var(--line);colo
 .tg{background:transparent;border:1px solid var(--line);color:var(--mu);border-radius:8px;padding:5px 10px;cursor:pointer}
 .tg.on{color:var(--tx);border-color:var(--ac)}
 .btn.mini{padding:0 6px;margin:0 0 0 4px;font-size:11px}
+
+/* collapsible side panels */
+aside{transition:width .25s ease,padding .25s ease;flex:none}
+aside.col{width:0!important;padding-left:0!important;padding-right:0!important;border-width:0!important;overflow:hidden}
+#stage{position:relative}
+.hd{position:absolute;top:50%;transform:translateY(-50%);z-index:5;width:16px;height:56px;padding:0;background:var(--panel);color:var(--tx);border:1px solid var(--line);cursor:pointer;font-size:11px;line-height:1;opacity:.85}
+.hd:hover,.hd:focus-visible{opacity:1;background:#16283a}
+.hdl{left:0;border-radius:0 8px 8px 0;border-left:0}.hdr{right:0;border-radius:8px 0 0 8px;border-right:0}
+@media(max-width:800px){.hd{display:none}}

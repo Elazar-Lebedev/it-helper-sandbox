@@ -461,5 +461,9 @@
  "err.vlan1": "VLAN 1 cannot be removed.",
  "custom.managed": "Managed (smart): VLAN, trunk, management IP",
  "tip.custom.managed": "Tick for a smart switch: it gets VLANs, access/trunk ports, its own management IP and gateway, like the built-in Managed switch. Leave empty for a plain unmanaged switch. Port count is set in the RJ-45 and fibre fields above (up to 48 + 8).",
- "custom.managed_short": "managed"
+ "custom.managed_short": "managed",
+ "tip.panel.close_l": "Hide the device palette. The map gets wider. Click again to bring it back.",
+ "tip.panel.open_l": "Show the device palette.",
+ "tip.panel.close_r": "Hide the settings panel. The map gets wider. It opens by itself when you click a device.",
+ "tip.panel.open_r": "Show the settings panel."
 }
