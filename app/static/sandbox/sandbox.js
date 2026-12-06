@@ -7,7 +7,7 @@ const BUILD = (document.currentScript && new URL(document.currentScript.src).sea
 const loadDict = async (l) => { const r = await fetch(`/static/sandbox/i18n/${l}.json?v=${BUILD}`, { cache: "no-store" }); if (!r.ok) throw new Error(l); return r.json(); };
 async function setLang(l) {
   try { EN = EN || await loadDict("en"); DICT = l === "en" ? EN : await loadDict(l); }
-  catch (e) { const b = document.createElement("div"); b.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:99;background:#ff5d6c;color:#fff;padding:8px 14px;font:14px sans-serif"; b.textContent = "Не удалось загрузить тексты интерфейса. Обновите страницу: Ctrl+F5. / Could not load the interface texts. Reload the page: Ctrl+F5."; document.body.prepend(b); DICT = DICT || {}; EN = EN || {}; }
+  catch (e) { const b = document.createElement("div"); b.style.cssText = "position:fixed;bottom:0;left:0;right:0;z-index:99;pointer-events:none;background:#ff5d6c;color:#fff;padding:8px 14px;font:14px sans-serif"; b.textContent = "Не удалось загрузить тексты интерфейса. Обновите страницу: Ctrl+F5. / Could not load the interface texts. Reload the page: Ctrl+F5."; document.body.prepend(b); DICT = DICT || {}; EN = EN || {}; }
    LANG = l; localStorage.setItem("sbx-lang", l); document.documentElement.lang = l;
   $("lang").value = l; applyStatic(); if (window.refreshPanelTips) refreshPanelTips(); if ($("cpal")) buildCustomPalette(); setLegend(); badge(); hint(); if (rep) { draw(); issues(); inspect(); renderAudit(); }
 }
@@ -69,7 +69,7 @@ function boot() {
   $("ctypes").innerHTML = Object.entries(CT).map(([k, v]) => `<div class="ct" data-t="${k}"><i style="border-color:${v.c}"></i><div><b></b><small></small></div></div>`).join("");
   document.querySelectorAll(".ct").forEach((el) => el.onclick = () => { cableType = el.dataset.t; localStorage.setItem("sbx-cable", cableType); $("modal").hidden = true; setMode("cable"); });
   $("mcancel").onclick = () => $("modal").hidden = true; $("cableBadge").onclick = () => $("modal").hidden = false;
-  api("GET", "/sandbox/examples").then(async (l) => { await LP; $("scn").innerHTML = l.map((e) => `<option value="${e.id}">${e.name}</option>`).join(""); const q = QS.get("s"); if (q) { $("scn").value = q; load().then(demo); } });
+  api("GET", "/sandbox/examples").then(async (l) => { await LP.catch(() => {}); $("scn").innerHTML = l.map((e) => `<option value="${e.id}">${e.name}</option>`).join(""); const q = QS.get("s"); if (q) { $("scn").value = q; load().then(demo); } });
   $("load").onclick = load;
   document.querySelectorAll("#modes button").forEach((b) => b.onclick = () => { if (b.dataset.m === "cable" && !cableType) { $("modal").hidden = false; return; } setMode(b.dataset.m); });
   $("cform").onsubmit = async (e) => { e.preventDefault(); const c = $("cin").value; $("cin").value = ""; if (!sel) return; try { const r = await api("POST", "/cli", { device: sel, command: c }); log(`${$("prompt").textContent}${c}\n${r.output}`); $("prompt").textContent = r.prompt; } catch (x) { toast(x.message); } };
@@ -89,7 +89,9 @@ function setMode(m) { mode = m; pingSrc = null; cancelDraft(); closeMenu(); docu
 function badge() { const b = $("cableBadge"); b.hidden = !cableType; if (cableType) { b.textContent = t("cable.badge", { name: cname(cableType) }); b.style.borderColor = CT[cableType].c; b.style.color = CT[cableType].c; } }
 function hint() { $("hint").textContent = !rep ? t("hint.load") : mode === "cable" ? (draft ? t("hint.cable.draft") : t("hint.cable", { name: cname(cableType) })) : mode === "ping" ? (pingSrc ? t("hint.ping.dst", { src: pingSrc }) : t("hint.ping")) : t("hint." + mode); $("touchbar").hidden = !(draft && mode === "cable"); }
 
-async function load() { const spec = await api("GET", "/sandbox/examples/" + $("scn").value); view = { z: 1, px: 0, py: 0 }; apply(await api("POST", "/sandbox/load", spec)); sel = selCable = null; $("out").textContent = ""; setMode("select"); }
+async function load() {
+  if (!$("scn").value) { try { const l = await api("GET", "/sandbox/examples"); $("scn").innerHTML = l.map((e) => `<option value="${e.id}">${e.name}</option>`).join(""); } catch (e) { toast(e.message); return; } }
+  const spec = await api("GET", "/sandbox/examples/" + $("scn").value); view = { z: 1, px: 0, py: 0 }; apply(await api("POST", "/sandbox/load", spec)); sel = selCable = null; $("out").textContent = ""; setMode("select"); }
 // ---------------------------------------------------------------- tooltips
 const TIPMAP = [["#modes [data-m=select]", "tip.mode.select"], ["#modes [data-m=cable]", "tip.mode.cable"], ["#modes [data-m=ping]", "tip.mode.ping"], ["#modes [data-m=dhcp]", "tip.mode.dhcp"],
   ["#lang", "tip.lang"], ["#scn", "tip.scn"], ["#load", "tip.load"], ["#cableBadge", "tip.badge"], ["#zin", "tip.zin"], ["#zout", "tip.zout"], ["#zfit", "tip.zfit"], ["#tbUndo", "tip.tbUndo"], ["#tbCancel", "tip.tbCancel"],

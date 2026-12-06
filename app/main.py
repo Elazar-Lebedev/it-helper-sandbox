@@ -6,7 +6,8 @@ import asyncio
 import json
 import os
 
-from fastapi import FastAPI, Header, HTTPException
+from typing import Any
+from fastapi import Body, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 import mimetypes
@@ -660,9 +661,11 @@ def _sb(w):
 
 
 @app.post("/api/sandbox/load")
-def sandbox_load(spec: dict, x_workspace: str | None = Header(default=None)):
+def sandbox_load(spec: Any = Body(...), x_workspace: str | None = Header(default=None)):
     """Load a scenario from JSON (devices, floor plan, cables) into the workspace."""
     from .engine import sandbox
+    if not isinstance(spec, dict) or "devices" not in spec:
+        raise HTTPException(400, "Not a scenario file: pick a scenario in the list and press Load.")
     w = ws(x_workspace)
     with w.lock:
         try:
@@ -941,9 +944,10 @@ def sandbox_page():
     from fastapi.responses import HTMLResponse
     from .version import VERSION
     html = (pathlib_static() / "sandbox" / "index.html").read_text(encoding="utf-8")
+    # Clear-Site-Data purges anything an older copy left in the browser cache for localhost:PORT
     html = html.replace("/static/sandbox/sandbox.css", f"/static/sandbox/sandbox.css?v={VERSION}")
     html = html.replace("/static/sandbox/sandbox.js", f"/static/sandbox/sandbox.js?v={VERSION}")
-    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
+    return HTMLResponse(html, headers={"Cache-Control": "no-store", "Clear-Site-Data": '"cache"'})
 
 
 @app.get("/api/version")

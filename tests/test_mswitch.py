@@ -101,3 +101,15 @@ def test_custom_switch_managed_flag_and_port_count():
     assert sb2.problems == [] and sb2.net.devices["CORE"].svi.ip == "10.0.0.2"
     r = [d for d in sb2.refresh()["devices"] if d["name"] == "CORE"][0]
     assert r["mgmt"]["ip"] == "10.0.0.2" and len(r["ports"]) == 26
+
+
+def test_load_rejects_non_scenario_with_readable_400():
+    from fastapi.testclient import TestClient
+    from app.main import app
+    c = TestClient(app)
+    r = c.post("/api/sandbox/load", json=[{"id": "blank", "name": "x"}])
+    assert r.status_code == 400 and "scenario" in r.json()["detail"]
+    h = c.get("/sandbox")
+    assert h.headers["cache-control"].startswith("no-")
+    assert "sandbox.js?v=" in h.text
+    assert c.get("/static/sandbox/i18n/ru.json").headers["cache-control"].startswith("no-cache")
