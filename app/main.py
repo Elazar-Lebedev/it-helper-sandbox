@@ -944,10 +944,9 @@ def sandbox_page():
     from fastapi.responses import HTMLResponse
     from .version import VERSION
     html = (pathlib_static() / "sandbox" / "index.html").read_text(encoding="utf-8")
-    # Clear-Site-Data purges anything an older copy left in the browser cache for localhost:PORT
     html = html.replace("/static/sandbox/sandbox.css", f"/static/sandbox/sandbox.css?v={VERSION}")
     html = html.replace("/static/sandbox/sandbox.js", f"/static/sandbox/sandbox.js?v={VERSION}")
-    return HTMLResponse(html, headers={"Cache-Control": "no-store", "Clear-Site-Data": '"cache"'})
+    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/version")
