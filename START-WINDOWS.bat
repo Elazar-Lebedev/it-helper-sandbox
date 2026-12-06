@@ -50,8 +50,12 @@ if errorlevel 1 goto failed
 
 :run
 echo Starting. Your browser will open. Close this window to stop. / Запуск. Откроется браузер. Чтобы остановить, закройте это окно.
-start "" http://localhost:8000/sandbox
-.venv\Scripts\python -m uvicorn app.main:app --port 8000
+set "PORT=8000"
+for /f %%p in ('.venv\Scripts\python scripts\freeport.py') do set "PORT=%%p"
+if not "%PORT%"=="8000" echo Port 8000 is busy (an older copy is probably still running). Using port %PORT%. / Порт 8000 занят (скорее всего ещё работает старая копия). Использую порт %PORT%.
+echo Folder / Папка: %CD%
+start "" http://localhost:%PORT%/sandbox
+.venv\Scripts\python -m uvicorn app.main:app --port %PORT%
 pause
 exit /b 0
 

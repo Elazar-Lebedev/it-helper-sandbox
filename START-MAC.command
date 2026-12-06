@@ -57,5 +57,7 @@ TXT
 fi
 
 echo "Starting. Your browser will open. Press Ctrl+C or close this window to stop. / Запуск. Откроется браузер. Для остановки Ctrl+C или закройте окно."
-( sleep 3; open "http://localhost:8000/sandbox" 2>/dev/null || xdg-open "http://localhost:8000/sandbox" 2>/dev/null ) &
-.venv/bin/python -m uvicorn app.main:app --port 8000
+PORT=$(.venv/bin/python scripts/freeport.py 2>/dev/null || echo 8000)
+[ "$PORT" != "8000" ] && echo "Port 8000 is busy (an older copy is probably running). Using port $PORT. / Порт 8000 занят, использую $PORT."
+( sleep 3; open "http://localhost:$PORT/sandbox" 2>/dev/null || xdg-open "http://localhost:$PORT/sandbox" 2>/dev/null ) &
+.venv/bin/python -m uvicorn app.main:app --port $PORT

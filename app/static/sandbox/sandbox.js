@@ -3,9 +3,12 @@ const WID = "sandbox-" + (localStorage.getItem("sbx") || (localStorage.setItem("
 const $ = (id) => document.getElementById(id), NS = "http://www.w3.org/2000/svg", QS = new URLSearchParams(location.search);
 let LANG = "en", DICT = {}, EN = null;
 const t = (k, v = {}) => String((DICT[k] ?? (EN && EN[k]) ?? k)).replace(/\{(\w+)\}/g, (_, n) => v[n] ?? "");
+const BUILD = (document.currentScript && new URL(document.currentScript.src).searchParams.get("v")) || String(Date.now());
+const loadDict = async (l) => { const r = await fetch(`/static/sandbox/i18n/${l}.json?v=${BUILD}`, { cache: "no-store" }); if (!r.ok) throw new Error(l); return r.json(); };
 async function setLang(l) {
-  EN = EN || await (await fetch("/static/sandbox/i18n/en.json")).json();
-  DICT = l === "en" ? EN : await (await fetch(`/static/sandbox/i18n/${l}.json`)).json(); LANG = l; localStorage.setItem("sbx-lang", l); document.documentElement.lang = l;
+  try { EN = EN || await loadDict("en"); DICT = l === "en" ? EN : await loadDict(l); }
+  catch (e) { const b = document.createElement("div"); b.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:99;background:#ff5d6c;color:#fff;padding:8px 14px;font:14px sans-serif"; b.textContent = "Не удалось загрузить тексты интерфейса. Обновите страницу: Ctrl+F5. / Could not load the interface texts. Reload the page: Ctrl+F5."; document.body.prepend(b); DICT = DICT || {}; EN = EN || {}; }
+   LANG = l; localStorage.setItem("sbx-lang", l); document.documentElement.lang = l;
   $("lang").value = l; applyStatic(); if (window.refreshPanelTips) refreshPanelTips(); if ($("cpal")) buildCustomPalette(); setLegend(); badge(); hint(); if (rep) { draw(); issues(); inspect(); renderAudit(); }
 }
 function applyStatic() {
@@ -77,7 +80,7 @@ function boot() {
   $("bPower").onclick = powerCycle; $("bProbe").onclick = probe;
   $("bPorts").classList.toggle("on", showPorts);
   $("bPorts").onclick = () => { showPorts = !showPorts; localStorage.setItem("sbx-ports", showPorts ? "1" : "0"); $("bPorts").classList.toggle("on", showPorts); if (rep) draw(); };
-  fetch("/api/version").then((r) => r.json()).then((v) => { $("ver").textContent = v.version; }).catch(() => {});
+  fetch("/api/version", { cache: "no-store" }).then((r) => r.json()).then((v) => { $("ver").textContent = v.version; if (String(v.version) !== BUILD && !sessionStorage.getItem("sbx-rl")) { sessionStorage.setItem("sbx-rl", "1"); location.reload(); } }).catch(() => {});
   $("lang").onchange = () => setLang($("lang").value);
   $("tbUndo").onclick = () => { if (draft) { draft.wp.pop(); draw(); } }; $("tbCancel").onclick = cancelDraft;
 }

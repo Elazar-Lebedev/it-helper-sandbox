@@ -926,10 +926,24 @@ def sandbox_example(ex_id: str):
     return json.loads(f.read_text(encoding="utf-8"))
 
 
+@app.middleware("http")
+async def _no_stale_cache(request, call_next):
+    """The browser must always re-check pages and scripts: an old cached JS/translation next to a new
+    page shows raw keys like hdr.ports."""
+    resp = await call_next(request)
+    if not request.url.path.startswith("/api/"):
+        resp.headers["Cache-Control"] = "no-cache, must-revalidate"
+    return resp
+
+
 @app.get("/sandbox")
 def sandbox_page():
-    from fastapi.responses import FileResponse
-    return FileResponse(pathlib_static() / "sandbox" / "index.html")
+    from fastapi.responses import HTMLResponse
+    from .version import VERSION
+    html = (pathlib_static() / "sandbox" / "index.html").read_text(encoding="utf-8")
+    html = html.replace("/static/sandbox/sandbox.css", f"/static/sandbox/sandbox.css?v={VERSION}")
+    html = html.replace("/static/sandbox/sandbox.js", f"/static/sandbox/sandbox.js?v={VERSION}")
+    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/version")
