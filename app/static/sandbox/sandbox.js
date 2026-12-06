@@ -494,6 +494,8 @@ function initPanels() {
     const el = $(side === "L" ? "palette" : "side"), h = $("hd" + side); el.classList.toggle("col", closed);
     h.textContent = (side === "L") === closed ? "›" : "‹"; h.dataset.tip = closed ? (side === "L" ? "tip.panel.open_l" : "tip.panel.open_r") : (side === "L" ? "tip.panel.close_l" : "tip.panel.close_r");
     h.setAttribute("aria-label", t(h.dataset.tip)); h.setAttribute("aria-expanded", String(!closed)); };
+  // first start on a small window (laptop, Windows display scaling): hide the panels so the map is visible
+  const w = window.innerWidth; if (w < 1500 && !("L" in st)) st.L = w < 1300; if (w < 1500 && !("R" in st)) st.R = w < 1000;
   ["L", "R"].forEach((s) => { set(s, !!st[s], true); $("hd" + s).onclick = () => set(s, !st[s]); });
   window.openRight = () => { if (st.R) set("R", false); };
   window.refreshPanelTips = () => ["L", "R"].forEach((s) => set(s, !!st[s], true));

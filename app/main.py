@@ -9,6 +9,10 @@ import os
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+import mimetypes
+# Windows takes MIME types from the registry, where .js/.css/.json can be wrong or missing
+for _ext, _mt in ((".js", "text/javascript"), (".css", "text/css"), (".json", "application/json"), (".svg", "image/svg+xml")):
+    mimetypes.add_type(_mt, _ext)
 from pydantic import BaseModel
 
 from .engine import automation, dissect, labs, pcap, templates, tutor, wan, wireless
@@ -908,7 +912,7 @@ def sandbox_ports(device: str, x_workspace: str | None = Header(default=None)):
 def sandbox_examples():
     import json, pathlib
     d = pathlib.Path(__file__).resolve().parent.parent / "examples" / "sandbox"
-    return [{"id": f.stem, "name": json.loads(f.read_text()).get("name", f.stem)} for f in sorted(d.glob("*.json"))]
+    return [{"id": f.stem, "name": json.loads(f.read_text(encoding="utf-8")).get("name", f.stem)} for f in sorted(d.glob("*.json"))]
 
 
 @app.get("/api/sandbox/examples/{ex_id}")
@@ -919,7 +923,7 @@ def sandbox_example(ex_id: str):
     f = pathlib.Path(__file__).resolve().parent.parent / "examples" / "sandbox" / f"{ex_id}.json"
     if not f.exists():
         raise HTTPException(404, "no such example")
-    return json.loads(f.read_text())
+    return json.loads(f.read_text(encoding="utf-8"))
 
 
 @app.get("/sandbox")

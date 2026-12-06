@@ -1,14 +1,14 @@
 :root{--bg:#0f1720;--panel:#17212c;--line:#2a394a;--tx:#d9e4ef;--mu:#7f93a8;--ac:#35a7ff;--ok:#3ecf8e;--bad:#ff5d6c;--warn:#f5b84b}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px "IBM Plex Sans",system-ui,sans-serif;height:100vh;display:flex;flex-direction:column}
-header{display:flex;align-items:center;gap:24px;padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:8px 20px;padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
 .brand b{font-size:16px;margin-right:10px}.brand span{color:var(--mu);font-size:12px}
 .mode{display:flex;gap:2px;background:#0d151d;padding:3px;border-radius:8px}.mode button{border:0;background:none;color:var(--mu);padding:6px 14px;border-radius:6px;cursor:pointer}
 .mode button.on{background:var(--ac);color:#04111c;font-weight:600}
 .scn{margin-left:auto;display:flex;gap:8px;align-items:center}.scn label{color:var(--mu);font-size:12px}
 select,input,button{font:inherit}select{background:#0d151d;color:var(--tx);border:1px solid var(--line);border-radius:6px;padding:6px 8px;max-width:300px}
 button.primary{background:var(--ac);border:0;color:#04111c;font-weight:600;padding:6px 14px;border-radius:6px;cursor:pointer}
-main{flex:1;display:flex;min-height:0}
-aside{width:250px;background:var(--panel);padding:12px;overflow:auto}#palette{border-right:1px solid var(--line)}#side{width:380px;border-left:1px solid var(--line);display:flex;flex-direction:column;gap:10px}
+main{flex:1;display:flex;min-height:0;min-width:0;overflow:hidden}
+aside{width:clamp(190px,17vw,250px);background:var(--panel);padding:12px;overflow:auto}#palette{border-right:1px solid var(--line)}#side{width:clamp(300px,28vw,380px);border-left:1px solid var(--line);display:flex;flex-direction:column;gap:10px}
 h4{margin:0 0 8px;font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--mu)}
 .pal-i{display:flex;align-items:center;gap:10px;padding:7px 8px;border-radius:6px;color:var(--tx)}.pal-i svg{width:26px;height:26px}
 .lg{display:flex;align-items:center;gap:10px;padding:5px 8px;font-size:12px;color:var(--mu)}.lg i{display:inline-block;width:34px;height:0;border-top:3px solid}
@@ -109,3 +109,4 @@ aside.col{width:0!important;padding-left:0!important;padding-right:0!important;b
 .hd:hover,.hd:focus-visible{opacity:1;background:#16283a}
 .hdl{left:0;border-radius:0 8px 8px 0;border-left:0}.hdr{right:0;border-radius:8px 0 0 8px;border-right:0}
 @media(max-width:800px){.hd{display:none}}
+#stage{flex:1 1 0;min-width:320px}
