@@ -79,6 +79,14 @@ _SWITCHPORT = n("Configure switching characteristics", kinds=["switch"], childre
     "mode": n("Set trunking mode", children={
         "access": n("Set port to permanent non-trunking (access)", children=_cr()),
         "trunk": n("Set port to permanent trunking", children=_cr()),
+        "hybrid": n("Per-VLAN tagged/untagged port (simulator extension, like Huawei/HP hybrid)", children=_cr()),
+    }),
+    "hybrid": n("Set hybrid-port parameters", children={
+        "pvid": n("VLAN for frames that arrive without a tag", children={ARG: n("VLAN id", meta="1-4094", children=_cr())}),
+        "tagged": n("VLANs sent with an 802.1Q tag", children={"vlan": n("VLAN list", children={
+            ARG: n("VLAN list, e.g. 20,30-40, or add/remove LIST", meta="LIST", children=_cr())})}),
+        "untagged": n("VLANs sent without a tag", children={"vlan": n("VLAN list", children={
+            ARG: n("VLAN list, e.g. 10, or add/remove LIST", meta="LIST", children=_cr())})}),
     }),
     "access": n("Set access-mode parameters", children={
         "vlan": n("Assign the access VLAN", children={

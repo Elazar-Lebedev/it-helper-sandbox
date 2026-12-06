@@ -855,8 +855,13 @@ class CLISession:
             self.iface.vlan = int(parts[3])
             return ""
         if len(parts) >= 3 and _match(parts[1], "mode") == "mode":
-            self.iface.mode = _match(parts[2], "access", "trunk") or parts[2]
+            m = _match(parts[2], "access", "trunk", "hybrid")
+            if m not in ("access", "trunk", "hybrid"):
+                raise ValueError("switchport mode must be access, trunk or hybrid")
+            self.iface.mode = m
             return ""
+        if len(parts) >= 3 and _match(parts[1], "hybrid") == "hybrid":
+            return self._switchport_hybrid(parts)
         if (len(parts) >= 5 and _match(parts[1], "trunk") == "trunk"
                 and _match(parts[2], "native") == "native" and _match(parts[3], "vlan") == "vlan"):
             self.iface.vlan = int(parts[4])  # native vlan stored in iface.vlan for trunks
@@ -883,6 +888,36 @@ class CLISession:
             return ""
         if _match(parts[1], "port-security") == "port-security":
             return self._port_security(parts)
+        raise ValueError("Incomplete command")
+
+    def _switchport_hybrid(self, parts):
+        """Hybrid port (simulator extension, like Huawei/HP hybrid): per VLAN tagged or untagged.
+        switchport hybrid pvid N | native vlan N       VLAN given to frames that arrive without a tag
+        switchport hybrid tagged vlan [add|remove] LIST
+        switchport hybrid untagged vlan [add|remove] LIST"""
+        i, sub = self.iface, _match(parts[2], "pvid", "native", "tagged", "untagged")
+        if sub == "pvid" and len(parts) >= 4:
+            i.vlan = int(parts[3])
+            return ""
+        if sub == "native" and len(parts) >= 5:
+            i.vlan = int(parts[4])
+            return ""
+        if sub in ("tagged", "untagged") and len(parts) >= 5 and _match(parts[3], "vlan") == "vlan":
+            word = parts[4].lower()
+            ids = _vlan_list(parts[5].replace(" ", "")) if word in ("add", "remove") and len(parts) >= 6 else _vlan_list("".join(parts[4:]))
+            if any(not 1 <= v <= 4094 for v in ids):
+                raise ValueError("VLAN id must be 1-4094")
+            tgt, other = (i.tagged, i.untagged) if sub == "tagged" else (i.untagged, i.tagged)
+            if word == "remove":
+                tgt -= ids
+            else:
+                if word != "add":
+                    tgt.clear()
+                tgt |= ids
+                other -= ids  # a VLAN is either tagged or untagged on a port, never both
+                for v in ids:
+                    self.device.vlans.setdefault(v, f"VLAN{v:04d}")
+            return ""
         raise ValueError("Incomplete command")
 
     def _port_security(self, parts):
@@ -1041,6 +1076,8 @@ class CLISession:
             return self._show_spanning_tree()
         if what.startswith("vlan"):
             return self._show_vlan()
+        if what.startswith("int") and len(parts) >= 3 and parts[2].startswith("sw"):
+            return self._show_interfaces_switchport()
         if what.startswith("int") and len(parts) >= 3 and parts[2].startswith("trunk"):
             return self._show_interfaces_trunk()
         if what.startswith("mac"):
@@ -1421,6 +1458,20 @@ class CLISession:
                 rows.append(f"{i.name:<11} on     {i.vlan:<7} {allowed}")
         return "\n".join(rows) if len(rows) > 1 else "(no trunk ports)"
 
+    def _show_interfaces_switchport(self):
+        if not isinstance(self.device, Switch):
+            return "% Not a switch"
+        j = lambda s: ",".join(str(v) for v in sorted(s)) or "none"
+        rows = ["Port        Mode    Untagged/PVID  Tagged"]
+        for i in self.device.interfaces.values():
+            if i.mode == "access":
+                rows.append(f"{i.name:<11} access  {i.vlan:<14} -")
+            elif i.mode == "trunk":
+                rows.append(f"{i.name:<11} trunk   {str(i.vlan) + ' (native)':<14} " + ("all" if i.allowed_vlans is None else j(i.allowed_vlans)))
+            else:
+                rows.append(f"{i.name:<11} hybrid  {'pvid ' + str(i.vlan):<14} tagged {j(i.tagged)}; untagged {j(i.untagged)}")
+        return "\n".join(rows)
+
     def _show_vlan(self):
         if not isinstance(self.device, Switch):
             return "% Not a switch"
@@ -1429,6 +1480,9 @@ class CLISession:
         for i in sw.interfaces.values():
             if i.mode == "access":
                 members.setdefault(i.vlan, []).append(i.name)
+            elif i.mode == "hybrid":
+                for v in sorted(i.untagged):
+                    members.setdefault(v, []).append(i.name)
         for vid in members:
             sw.vlans.setdefault(vid, f"VLAN{vid:04d}")
         rows = ["VLAN Name                             Ports"]
@@ -1467,6 +1521,13 @@ class CLISession:
                     lines.append(" switchport mode trunk")
                     if i.allowed_vlans is not None:
                         lines.append(" switchport trunk allowed vlan " + ",".join(str(v) for v in sorted(i.allowed_vlans)))
+                elif i.mode == "hybrid":
+                    lines.append(" switchport mode hybrid")
+                    lines.append(f" switchport hybrid pvid {i.vlan}")
+                    if i.tagged:
+                        lines.append(" switchport hybrid tagged vlan " + ",".join(str(v) for v in sorted(i.tagged)))
+                    if i.untagged:
+                        lines.append(" switchport hybrid untagged vlan " + ",".join(str(v) for v in sorted(i.untagged)))
                 elif i.vlan != 1:
                     lines.append(f" switchport access vlan {i.vlan}")
             if i.ip:
@@ -1542,6 +1603,13 @@ class CLISession:
                         cmds.append("switchport trunk allowed vlan " + ",".join(str(v) for v in sorted(i.allowed_vlans)))
                     if i.vlan != 1:
                         cmds.append(f"switchport trunk native vlan {i.vlan}")
+                elif i.mode == "hybrid":
+                    cmds.append("switchport mode hybrid")
+                    cmds.append(f"switchport hybrid pvid {i.vlan}")
+                    if i.tagged:
+                        cmds.append("switchport hybrid tagged vlan " + ",".join(str(v) for v in sorted(i.tagged)))
+                    if i.untagged:
+                        cmds.append("switchport hybrid untagged vlan " + ",".join(str(v) for v in sorted(i.untagged)))
                 elif i.vlan != 1:
                     cmds.append(f"switchport access vlan {i.vlan}")
             if i.ip:

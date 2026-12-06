@@ -43,9 +43,11 @@ class Interface:
     ipv6: Optional[str] = None  # global IPv6 address (dual-stack)
     ipv6_prefix: Optional[int] = None
     enabled: bool = False  # interfaces start administratively down (Cisco default)
-    mode: str = "access"  # access | trunk (switch ports)
+    mode: str = "access"  # access | trunk | hybrid (switch ports)
     vlan: int = 1  # access vlan (or native vlan on a trunk)
     allowed_vlans: Optional[set] = None  # trunk allowed list (None = all VLANs)
+    tagged: set = field(default_factory=set)  # hybrid port: VLANs sent with an 802.1Q tag
+    untagged: set = field(default_factory=set)  # hybrid port: VLANs sent without a tag
     parent: Optional["Interface"] = field(default=None, repr=False)  # router sub-interface parent
     encap_vlan: Optional[int] = None  # dot1q VLAN of a router sub-interface
     stp_state: str = "forwarding"  # forwarding | blocking (switch ports)
@@ -77,6 +79,22 @@ class Interface:
     def set_ip(self, ip: str, mask: str) -> None:
         self.ip = ip
         self.prefix = normalize_mask(mask)
+
+    def allows(self, vlan: int) -> bool:
+        """May a frame of this VLAN enter / leave this switch port?"""
+        if self.mode == "trunk":
+            return self.allowed_vlans is None or vlan in self.allowed_vlans
+        if self.mode == "hybrid":
+            return vlan in self.tagged or vlan in self.untagged
+        return self.vlan == vlan
+
+    def sends_tagged(self, vlan: int) -> bool:
+        """Does this port put an 802.1Q tag on frames of this VLAN when sending?"""
+        if self.mode == "trunk":
+            return True
+        if self.mode == "hybrid":
+            return vlan in self.tagged
+        return False
 
     @property
     def network(self) -> Optional[ipaddress.IPv4Network]:

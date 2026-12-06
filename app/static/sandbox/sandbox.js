@@ -366,9 +366,10 @@ function inspect() {
     vl = `<div class="kv small" data-tip="tip.vlan.list">` + (r.vlans || []).map((x) => `<div><b>${x.id}</b> ${esc(x.name)}${x.id === 1 ? "" : ` <button class="btn mini" data-vldel="${x.id}" data-tip="tip.vldel">✕</button>`}</div>`).join("") + `</div>` +
       `<div class="kv" data-tip="tip.vlan.form"><input id="vl-id" placeholder="10" size="4" style="width:44px"> <input id="vl-nm" placeholder="OT" size="10"></div><button class="btn" id="vl-add" data-tip="tip.vlan.form">${t("vlan.add")}</button>`;
     pt = `<div class="muted small">${t("ports.hint")}</div>` + (r.ports || []).map((x) => `<div class="kv small prow" data-pn="${x.name}"><b>${shortIf(x.name)}</b>${peerOf(x.name) ? "→ " + esc(peerOf(x.name)) : `<span class="muted">${t("insp.nocable")}</span>`} ` +
-      `<select class="pt-m" data-tip="tip.port.mode"><option value="access"${x.mode === "access" ? " selected" : ""}>access</option><option value="trunk"${x.mode === "trunk" ? " selected" : ""}>trunk</option></select> ` +
-      `<input class="pt-v" value="${x.vlan}" size="4" style="width:44px" data-tip="${x.mode === "trunk" ? "tip.port.native" : "tip.port.vlan"}"> ` +
+      `<select class="pt-m" data-tip="tip.port.mode"><option value="access"${x.mode === "access" ? " selected" : ""}>access</option><option value="trunk"${x.mode === "trunk" ? " selected" : ""}>trunk</option><option value="hybrid"${x.mode === "hybrid" ? " selected" : ""}>hybrid</option></select> ` +
+      `<input class="pt-v" value="${x.vlan}" size="4" style="width:44px" data-tip="${x.mode === "trunk" ? "tip.port.native" : x.mode === "hybrid" ? "tip.port.pvid" : "tip.port.vlan"}"> ` +
       `<input class="pt-a" value="${x.allowed ? x.allowed.join(",") : ""}" placeholder="${t("port.all")}" size="9" data-tip="tip.port.allowed"${x.mode === "trunk" ? "" : " hidden"}> ` +
+      `<span class="pt-h"${x.mode === "hybrid" ? "" : " hidden"}><input class="pt-t" value="${(x.tagged || []).join(",")}" placeholder="tagged" size="8" data-tip="tip.port.tagged"> <input class="pt-u" value="${(x.untagged || []).join(",")}" placeholder="untagged" size="8" data-tip="tip.port.untagged"> </span>` +
       `<button class="btn mini pt-s" data-tip="tip.port.apply">OK</button></div>`).join("");
   }
   const pw = poeBlock(r), st = customBlock(r);
@@ -391,8 +392,8 @@ function inspect() {
   if ($("vl-add")) $("vl-add").onclick = () => act("/sandbox/vlan", { device: sel, id: +$("vl-id").value, name: $("vl-nm").value.trim() });
   b.querySelectorAll("[data-vldel]").forEach((x) => x.onclick = () => act("/sandbox/vlan/delete", { device: sel, id: +x.dataset.vldel }));
   b.querySelectorAll(".prow").forEach((row) => { const m = row.querySelector(".pt-m"), a = row.querySelector(".pt-a"), v = row.querySelector(".pt-v");
-    m.onchange = () => { a.hidden = m.value !== "trunk"; v.dataset.tip = m.value === "trunk" ? "tip.port.native" : "tip.port.vlan"; };
-    row.querySelector(".pt-s").onclick = () => act("/sandbox/switchport", { device: sel, interface: row.dataset.pn, mode: m.value, vlan: +v.value, allowed: a.value.trim() }); });
+    m.onchange = () => { a.hidden = m.value !== "trunk"; row.querySelector(".pt-h").hidden = m.value !== "hybrid"; v.dataset.tip = m.value === "trunk" ? "tip.port.native" : m.value === "hybrid" ? "tip.port.pvid" : "tip.port.vlan"; };
+    row.querySelector(".pt-s").onclick = () => act("/sandbox/switchport", { device: sel, interface: row.dataset.pn, mode: m.value, vlan: +v.value, allowed: a.value.trim(), tagged: row.querySelector(".pt-t").value.trim(), untagged: row.querySelector(".pt-u").value.trim() }); });
   if ($("rt-add")) $("rt-add").onclick = () => act("/sandbox/route", { device: sel, network: $("rt-net").value.trim(), prefix: +$("rt-pfx").value, next_hop: $("rt-gw").value.trim() });
   b.querySelectorAll("[data-rtdel]").forEach((x) => x.onclick = () => { const r0 = (r.routes || [])[+x.dataset.rtdel]; if (r0) act("/sandbox/route/delete", { device: sel, network: r0.network, prefix: r0.prefix, next_hop: r0.via }); });
   b.querySelectorAll(".nat-role").forEach((x) => x.onchange = () => act("/sandbox/nat", { device: sel, interface: x.dataset.if, role: x.value }));

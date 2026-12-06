@@ -113,3 +113,59 @@ def test_load_rejects_non_scenario_with_readable_400():
     assert h.headers["cache-control"].startswith("no-")
     assert "sandbox.js?v=" in h.text
     assert c.get("/static/sandbox/i18n/ru.json").headers["cache-control"].startswith("no-cache")
+
+
+def hyb():
+    """PC (VLAN 10 untagged) and a tagging camera on a hybrid port; second switch via hybrid trunk."""
+    sb = Sandbox()
+    for k, n in [("mswitch", "A"), ("mswitch", "B"), ("host", "PC1"), ("host", "PC2")]:
+        sb.add_device({"kind": k, "name": n, "x": 1, "y": 1})
+    sb.add_cable("A", "FastEthernet0/0", "B", "FastEthernet0/0", "cat5e")
+    sb.add_cable("A", "FastEthernet0/1", "PC1", "eth0", "cat5e")
+    sb.add_cable("B", "FastEthernet0/1", "PC2", "eth0", "cat5e")
+    for h, ip in (("PC1", "10.0.10.11"), ("PC2", "10.0.10.12")):
+        sb.net.devices[h].dhcp_enabled = False
+        sb.net.devices[h].primary.set_ip(ip, "255.255.255.0")
+    for sw, ip in (("A", "10.0.10.2"), ("B", "10.0.10.3")):
+        sb.set_mgmt(sw, 10, ip, 24, "")
+        sb.set_switchport(sw, "FastEthernet0/0", "hybrid", 1, "", "10", "")      # VLAN 10 tagged on the uplink
+    sb.set_switchport("A", "FastEthernet0/1", "hybrid", 10, "", "", "10")        # PC: untagged 10, pvid 10
+    sb.set_switchport("B", "FastEthernet0/1", "access", 10)
+    return sb
+
+
+def test_hybrid_tagged_uplink_untagged_edge_works():
+    sb = hyb()
+    assert sb.net.ping("PC1", "10.0.10.12", 2)["received"] == 2   # across the hybrid uplink
+    assert sb.net.ping("PC1", "10.0.10.3", 2)["received"] == 2    # to the far switch management IP
+    assert sb.ping_from("A", "10.0.10.3")["received"] == 4
+
+
+def test_hybrid_vlan_not_a_member_is_blocked():
+    sb = hyb()
+    sb.set_switchport("A", "FastEthernet0/0", "hybrid", 1, "", "20", "")   # VLAN 10 no longer on the uplink
+    assert sb.net.ping("PC1", "10.0.10.12", 1)["received"] == 0
+    sb = hyb()
+    sb.set_switchport("A", "FastEthernet0/1", "hybrid", 10, "", "10", "")  # VLAN 10 now TAGGED toward the PC
+    assert sb.net.ping("PC1", "10.0.10.12", 1)["received"] == 0            # a plain PC cannot read tags
+    with pytest.raises(SandboxError):
+        sb.set_switchport("A", "FastEthernet0/2", "hybrid", 1, "", "10", "10")  # both tagged and untagged
+
+
+def test_hybrid_cli_and_roundtrip():
+    sb = Sandbox()
+    sb.add_device({"kind": "mswitch", "name": "S", "x": 1, "y": 1})
+    out = sb.cli("S", "enable", "configure terminal", "interface FastEthernet0/3", "switchport mode hybrid",
+                 "switchport hybrid pvid 10", "switchport hybrid untagged vlan 10", "switchport hybrid tagged vlan 20,30",
+                 "switchport hybrid tagged vlan add 40", "switchport hybrid untagged vlan add 20", "end",
+                 "show interfaces switchport", "show vlan brief")
+    assert not any(o.startswith("%") for o in out), out
+    i = sb.net.devices["S"].interfaces["FastEthernet0/3"]
+    assert i.mode == "hybrid" and i.vlan == 10 and i.untagged == {10, 20} and i.tagged == {30, 40}
+    assert "hybrid" in out[-2] and "tagged 30,40" in out[-2]
+    assert sb.cli("S", "enable", "configure terminal", "interface FastEthernet0/3", "switchport mode foo")[-1].startswith("%")
+    sb2 = Sandbox.from_spec(json.loads(json.dumps(sb.export_spec())))
+    j = sb2.net.devices["S"].interfaces["FastEthernet0/3"]
+    assert sb2.problems == [] and (j.mode, j.vlan, j.untagged, j.tagged) == ("hybrid", 10, {10, 20}, {30, 40})
+    r = [d for d in sb2.refresh()["devices"] if d["name"] == "S"][0]
+    assert [p for p in r["ports"] if p["name"] == "FastEthernet0/3"][0]["tagged"] == [30, 40]

@@ -587,15 +587,15 @@ class Sandbox:
             raise SandboxError("this VLAN is still used by a port or the management interface", "vlan_in_use", vlan=vid)
         dev.vlans.pop(vid, None)
 
-    def set_switchport(self, name: str, iface: str, mode: str = "access", vlan=1, allowed: str = ""):
+    def set_switchport(self, name: str, iface: str, mode: str = "access", vlan=1, allowed: str = "", tagged: str = "", untagged: str = ""):
         """Access / trunk mode of one switch port. For a trunk `vlan` is the native VLAN and
         `allowed` the allowed list ('' = all), e.g. '10,20,30-40'."""
         dev = self._switch(name)
         i = dev.get_interface(iface)
         if i is None:
             raise SandboxError("no such interface", "no_interface")
-        if mode not in ("access", "trunk"):
-            raise SandboxError("mode must be access or trunk", "bad_mode")
+        if mode not in ("access", "trunk", "hybrid"):
+            raise SandboxError("mode must be access, trunk or hybrid", "bad_mode")
         try:
             vlan = int(vlan)
             if not 1 <= vlan <= 4094:
@@ -613,7 +613,27 @@ class Sandbox:
                     raise ValueError
         except (TypeError, ValueError):
             raise SandboxError("VLAN ids must be numbers from 1 to 4094 (for example 10,20,30-40)", "bad_vlan")
+        def parse(text):
+            out = set()
+            for tok in (text or "").replace(" ", "").split(","):
+                if "-" in tok:
+                    a, b = tok.split("-", 1)
+                    out |= set(range(int(a), int(b) + 1))
+                elif tok:
+                    out.add(int(tok))
+            if any(not 1 <= v <= 4094 for v in out):
+                raise ValueError
+            return out
+        try:
+            tg, ut = (parse(tagged), parse(untagged)) if mode == "hybrid" else (set(), set())
+        except (TypeError, ValueError):
+            raise SandboxError("VLAN ids must be numbers from 1 to 4094 (for example 10,20,30-40)", "bad_vlan")
+        if tg & ut:
+            raise SandboxError("a VLAN cannot be tagged and untagged on the same port", "tag_both", vlan=sorted(tg & ut)[0])
         i.mode, i.vlan = mode, vlan
+        i.tagged, i.untagged = tg, ut
+        for v in tg | ut:
+            dev.vlans.setdefault(v, f"VLAN{v:04d}")
         i.allowed_vlans = ids if mode == "trunk" else None
         dev.vlans.setdefault(vlan, f"VLAN{vlan:04d}")
         for v in (ids or ()):
@@ -1071,7 +1091,8 @@ class Sandbox:
                 e["mgmt"] = {"vlan": svi.vlan, "ip": svi.ip, "prefix": svi.prefix, "gateway": dev.gateway}
                 e["vlans"] = [{"id": v, "name": n} for v, n in sorted(dev.vlans.items())]
                 e["ports"] = [{"name": i.name, "mode": i.mode, "vlan": i.vlan,
-                               "allowed": None if i.allowed_vlans is None else sorted(i.allowed_vlans)}
+                               "allowed": None if i.allowed_vlans is None else sorted(i.allowed_vlans),
+                               "tagged": sorted(i.tagged), "untagged": sorted(i.untagged)}
                               for i in dev.interfaces.values()]
             if dev.kind == "host":
                 e["addr_source"] = dev.addr_source

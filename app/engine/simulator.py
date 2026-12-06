@@ -380,16 +380,16 @@ class Network:
         # Determine the frame's VLAN: a trunk reads the 802.1Q tag (falling back
         # to the native VLAN for untagged frames); an access port uses its own
         # access VLAN.
-        if iface.mode == "trunk":
-            vlan = frame.vlan if frame.vlan is not None else iface.vlan
+        if iface.mode in ("trunk", "hybrid"):
+            vlan = frame.vlan if frame.vlan is not None else iface.vlan  # untagged -> native VLAN / PVID
         else:
             vlan = iface.vlan
         # DHCP snooping / DAI / IP source guard happen before forwarding.
         if not self._snoop_inspect(sw, iface, frame, vlan):
             return
-        if iface.mode == "trunk" and iface.allowed_vlans is not None and vlan not in iface.allowed_vlans:
+        if iface.mode in ("trunk", "hybrid") and not iface.allows(vlan):
             ctx.setdefault("drops", []).append({"device": sw.name, "port": iface.name, "why": "trunk_vlan", "vlan": vlan})
-            return  # VLAN not allowed on this trunk
+            return  # VLAN not allowed on this trunk / hybrid port
         ingress = self._bundle_rep(sw, iface)
         sw.mac_table[(vlan, frame.src_mac)] = ingress.name
         if sw.svi is not None and self._mgmt_rx(sw, vlan, frame, capture, queue, ctx):
@@ -400,8 +400,8 @@ class Network:
         def carries(port: Interface) -> bool:
             if port is iface or not port.forwarding:
                 return False
-            if port.mode == "trunk":
-                if port.allowed_vlans is None or vlan in port.allowed_vlans:
+            if port.mode in ("trunk", "hybrid"):
+                if port.allows(vlan):
                     return True
                 d = {"device": sw.name, "port": port.name, "why": "trunk_vlan", "vlan": vlan}
                 if d not in ctx.setdefault("drops", []):
@@ -434,7 +434,7 @@ class Network:
         for port in egress:
             out = copy.copy(frame)
             # Tag on egress trunk ports, strip the tag on access ports.
-            out.vlan = vlan if port.mode == "trunk" else None
+            out.vlan = vlan if port.sends_tagged(vlan) else None
             self._transmit(port, out, capture, queue, ctx)
 
     # ------------------------------------------------- managed switch (SVI)
@@ -443,9 +443,7 @@ class Network:
         def carries(p: Interface) -> bool:
             if not p.forwarding:
                 return False
-            if p.mode == "trunk":
-                return p.allowed_vlans is None or vlan in p.allowed_vlans
-            return p.vlan == vlan
+            return p.allows(vlan)
         known = None if frame.is_broadcast() else sw.mac_table.get((vlan, frame.dst_mac))
         ports = [sw.interfaces[known]] if known and known in sw.interfaces and carries(sw.interfaces[known]) \
             else [p for p in sw.interfaces.values() if carries(p)]
@@ -454,7 +452,7 @@ class Network:
             seen.setdefault(self._bundle_rep(sw, p).name, self._bundle_rep(sw, p))
         for port in seen.values():
             out = copy.copy(frame)
-            out.vlan = vlan if port.mode == "trunk" else None
+            out.vlan = vlan if port.sends_tagged(vlan) else None
             self._transmit(port, out, capture, queue, ctx)
 
     def _mgmt_rx(self, sw: Switch, vlan: int, frame: Frame, capture, queue, ctx) -> bool:
@@ -685,6 +683,8 @@ class Network:
 
     # ------------------------------------------------------------------- host
     def _host_process(self, host: Host, iface: Interface, frame: Frame, capture, queue, ctx):
+        if frame.vlan is not None and not isinstance(host, Internet):
+            return  # a plain NIC has no VLAN driver: it drops 802.1Q-tagged frames
         if not (frame.is_broadcast() or frame.dst_mac == iface.mac):
             return
         if frame.ethertype == ETHERTYPE_ARP:

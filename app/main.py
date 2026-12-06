@@ -874,7 +874,8 @@ def sandbox_vlan_del(body: dict, x_workspace: str | None = Header(default=None))
 def sandbox_switchport(body: dict, x_workspace: str | None = Header(default=None)):
     """Access/trunk mode, VLAN (native on a trunk) and allowed list of one switch port."""
     return _sb_do(x_workspace, lambda sb: sb.set_switchport(
-        body["device"], body["interface"], body.get("mode", "access"), body.get("vlan", 1), body.get("allowed", "")))
+        body["device"], body["interface"], body.get("mode", "access"), body.get("vlan", 1), body.get("allowed", ""),
+        body.get("tagged", ""), body.get("untagged", "")))
 
 
 @app.post("/api/sandbox/power")

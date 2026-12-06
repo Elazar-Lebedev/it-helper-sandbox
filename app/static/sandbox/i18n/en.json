@@ -445,9 +445,9 @@
  "tip.vldel": "Remove this VLAN. Not possible while a port or the management address still uses it.",
  "sec.ports": "Ports (VLAN / trunk)",
  "tip.sec.ports": "Per port: access (one VLAN, for a computer or device) or trunk (carries several VLANs between switches or to a router).",
- "ports.hint": "Access = one VLAN for a device. Trunk = several VLANs on one cable; the second field is the native VLAN, the third is the allowed list (empty = all).",
+ "ports.hint": "Access = one VLAN for a device. Trunk = several VLANs on one cable (second field: native VLAN, third: allowed list, empty = all). Hybrid = you choose per VLAN: second field is the PVID, then the tagged list and the untagged list.",
  "port.all": "all",
- "tip.port.mode": "Port mode: access for a computer or device, trunk for a link to another switch or a router.",
+ "tip.port.mode": "Port mode: access for a computer or device, trunk for a link to another switch or a router, hybrid when one port needs some VLANs tagged and others untagged.",
  "tip.port.vlan": "The VLAN of this access port. Devices on ports with different VLANs cannot reach each other without a router.",
  "tip.port.native": "Native VLAN of this trunk: the VLAN whose traffic travels without a tag. Both ends of the trunk should use the same one.",
  "tip.port.allowed": "Which VLANs this trunk carries, for example 10,20,30-40. Empty means all. A VLAN missing here does not pass through the trunk.",
@@ -465,5 +465,9 @@
  "tip.panel.close_l": "Hide the device palette. The map gets wider. Click again to bring it back.",
  "tip.panel.open_l": "Show the device palette.",
  "tip.panel.close_r": "Hide the settings panel. The map gets wider. It opens by itself when you click a device.",
- "tip.panel.open_r": "Show the settings panel."
+ "tip.panel.open_r": "Show the settings panel.",
+ "tip.port.pvid": "PVID: the VLAN given to frames that arrive on this hybrid port without a tag. It must also be in the tagged or untagged list, or those frames are dropped.",
+ "tip.port.tagged": "Hybrid port: VLANs sent WITH a tag, for example 20,30. A VLAN is either tagged or untagged on a port.",
+ "tip.port.untagged": "Hybrid port: VLANs sent WITHOUT a tag, for example 10 (what a plain PC or camera expects).",
+ "err.tag_both": "VLAN {vlan} cannot be tagged and untagged on the same port."
 }

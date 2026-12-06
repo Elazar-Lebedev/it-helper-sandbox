@@ -113,16 +113,16 @@ def static_findings(sb, policy: Optional[dict] = None) -> List[dict]:
                         out.append({"code": "open_port_in_protected_vlan", "severity": "warn",
                                     "device": d.name, "port": i.name, "vlan": i.vlan})
                     continue
-                if i.mode == "trunk":
+                if i.mode in ("trunk", "hybrid"):
                     o = i.link.other_end(i)
-                    if i.allowed_vlans is None:
+                    if i.mode == "trunk" and i.allowed_vlans is None:
                         out.append({"code": "trunk_allows_all", "severity": "warn",
                                     "device": d.name, "port": i.name})
-                    if o.device.kind == "switch" and o.mode == "trunk" and o.vlan != i.vlan and d.name < o.device.name:
+                    if o.device.kind == "switch" and i.mode == "trunk" and o.mode == "trunk" and o.vlan != i.vlan and d.name < o.device.name:
                         out.append({"code": "native_vlan_mismatch", "severity": "bad", "device": d.name,
                                     "port": i.name, "peer": f"{o.device.name}:{o.name}",
                                     "vlans": [i.vlan, o.vlan]})
-                    if o.device.kind == "switch" and o.mode != "trunk":
+                    if o.device.kind == "switch" and o.mode == "access":
                         out.append({"code": "trunk_mode_mismatch", "severity": "warn", "device": d.name,
                                     "port": i.name, "peer": f"{o.device.name}:{o.name}"})
                 elif i.vlan in protected_vlans(all_vlan_levels, protected):
