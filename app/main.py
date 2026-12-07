@@ -860,6 +860,23 @@ def sandbox_switch_ping(body: dict, x_workspace: str | None = Header(default=Non
     return r
 
 
+@app.post("/api/sandbox/zone")
+def sandbox_zone_add(body: dict, x_workspace: str | None = Header(default=None)):
+    """Visual zone rectangle (metres) on the floor plan."""
+    return _sb_do(x_workspace, lambda sb: sb.add_zone(body.get("x"), body.get("y"), body.get("w"), body.get("h"),
+                                                       body.get("name", ""), body.get("color", "")))
+
+
+@app.post("/api/sandbox/zone/update")
+def sandbox_zone_upd(body: dict, x_workspace: str | None = Header(default=None)):
+    return _sb_do(x_workspace, lambda sb: sb.update_zone(body["id"], **{k: body.get(k) for k in ("x", "y", "w", "h", "name", "color")}))
+
+
+@app.post("/api/sandbox/zone/delete")
+def sandbox_zone_del(body: dict, x_workspace: str | None = Header(default=None)):
+    return _sb_do(x_workspace, lambda sb: sb.del_zone(body["id"]))
+
+
 @app.post("/api/sandbox/vlan")
 def sandbox_vlan_add(body: dict, x_workspace: str | None = Header(default=None)):
     return _sb_do(x_workspace, lambda sb: sb.add_vlan(body["device"], body["id"], body.get("name", "")))

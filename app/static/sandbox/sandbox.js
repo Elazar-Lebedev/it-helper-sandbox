@@ -49,7 +49,7 @@ const ICON = {
   ipcam: '<circle cx="12" cy="10" r="6.5"/><circle cx="12" cy="10" r="2.2"/><path d="M8.5 20h7M12 16.5V20"/>',
   ipphone: '<rect x="5" y="4" width="14" height="16" rx="2"/><path d="M8 8h8M9 12h.01M12 12h.01M15 12h.01M9 15.5h.01M12 15.5h.01M15 15.5h.01"/>' };
 const LABEL = new Proxy({}, { get: (_, k) => t("kind." + k) });
-let view = { z: 1, px: 0, py: 0 }, baseScale = 10, pan = null, ptrs = new Map(), pinch = null, dv = null, rep = null, topo = null, mode = "select", sel = null, selCable = null, cableType = localStorage.getItem("sbx-cable") || null, draft = null, pingSrc = null;
+let view = { z: 1, px: 0, py: 0 }, baseScale = 10, pan = null, ptrs = new Map(), pinch = null, dv = null, rep = null, topo = null, mode = "select", sel = null, selCable = null, cableType = localStorage.getItem("sbx-cable") || null, draft = null, pingSrc = null, selZone = null, zdraft = null, zres = null;
 let W = 60, H = 35, scale = 10, ox = 20, oy = 20, drag = null, menuOpen = false;
 let showPorts = localStorage.getItem("sbx-ports") !== "0";   // port-name labels at cable ends (on by default)
 const svgEl = (t, a = {}, p) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); if (p) p.appendChild(e); return e; };
@@ -73,7 +73,7 @@ function boot() {
   $("load").onclick = load;
   document.querySelectorAll("#modes button").forEach((b) => b.onclick = () => { if (b.dataset.m === "cable" && !cableType) { $("modal").hidden = false; return; } setMode(b.dataset.m); });
   $("cform").onsubmit = async (e) => { e.preventDefault(); const c = $("cin").value; $("cin").value = ""; if (!sel) return; try { const r = await api("POST", "/cli", { device: sel, command: c }); log(`${$("prompt").textContent}${c}\n${r.output}`); $("prompt").textContent = r.prompt; } catch (x) { toast(x.message); } };
-  window.addEventListener("keydown", (e) => { if (e.key === "Escape") { cancelDraft(); closeMenu(); $("modal").hidden = true; } if ((e.key === "Backspace" || e.key === "Delete") && draft && document.activeElement.tagName !== "INPUT") { draft.wp.pop(); draw(); } });
+  window.addEventListener("keydown", (e) => { if (e.key === "Escape") { zdraft = null; cancelDraft(); closeMenu(); $("modal").hidden = true; } if ((e.key === "Backspace" || e.key === "Delete") && draft && document.activeElement.tagName !== "INPUT") { draft.wp.pop(); draw(); } });
   $("plan").addEventListener("pointerdown", (e) => ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }), true); $("plan").addEventListener("pointercancel", (e) => { ptrs.delete(e.pointerId); pinch = null; }); $("plan").addEventListener("wheel", (e) => { e.preventDefault(); zoomAt(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX, e.clientY); }, { passive: false }); $("bAudit").onclick = runAudit; $("zin").onclick = () => { const r = $("plan").getBoundingClientRect(); zoomAt(1.3, r.left + r.width / 2, r.top + r.height / 2); }; $("zout").onclick = () => { const r = $("plan").getBoundingClientRect(); zoomAt(1 / 1.3, r.left + r.width / 2, r.top + r.height / 2); }; $("zfit").onclick = fitView;
   $("plan").addEventListener("pointermove", onMove); $("plan").addEventListener("pointerup", onUp); $("plan").addEventListener("contextmenu", (e) => { if (draft) { e.preventDefault(); cancelDraft(); } });
   window.addEventListener("resize", () => rep && draw());
@@ -85,7 +85,7 @@ function boot() {
   $("tbUndo").onclick = () => { if (draft) { draft.wp.pop(); draw(); } }; $("tbCancel").onclick = cancelDraft;
 }
 function setLegend() { $("legend").innerHTML = Object.entries(CT).map(([k, v]) => `<div class="lg"><i style="border-color:${v.c}"></i>${cname(k)} (${t("ctd." + k).split(", ")[1]})</div>`).join("") + `<div class="lg"><i style="border-color:#ff5d6c;border-top-style:dashed"></i>${t("legend.toolong")}</div>`; }
-function setMode(m) { mode = m; pingSrc = null; cancelDraft(); closeMenu(); document.querySelectorAll("#modes button").forEach((x) => x.classList.toggle("on", x.dataset.m === m)); badge(); hint(); if (rep) draw(); }
+function setMode(m) { mode = m; pingSrc = null; zdraft = null; cancelDraft(); closeMenu(); document.querySelectorAll("#modes button").forEach((x) => x.classList.toggle("on", x.dataset.m === m)); badge(); hint(); if (rep) draw(); }
 function badge() { const b = $("cableBadge"); b.hidden = !cableType; if (cableType) { b.textContent = t("cable.badge", { name: cname(cableType) }); b.style.borderColor = CT[cableType].c; b.style.color = CT[cableType].c; } }
 function hint() { $("hint").textContent = !rep ? t("hint.load") : mode === "cable" ? (draft ? t("hint.cable.draft") : t("hint.cable", { name: cname(cableType) })) : mode === "ping" ? (pingSrc ? t("hint.ping.dst", { src: pingSrc }) : t("hint.ping")) : t("hint." + mode); $("touchbar").hidden = !(draft && mode === "cable"); }
 
@@ -93,7 +93,7 @@ async function load() {
   if (!$("scn").value) { try { const l = await api("GET", "/sandbox/examples"); $("scn").innerHTML = l.map((e) => `<option value="${e.id}">${e.name}</option>`).join(""); } catch (e) { toast(e.message); return; } }
   const spec = await api("GET", "/sandbox/examples/" + $("scn").value); view = { z: 1, px: 0, py: 0 }; apply(await api("POST", "/sandbox/load", spec)); sel = selCable = null; $("out").textContent = ""; setMode("select"); }
 // ---------------------------------------------------------------- tooltips
-const TIPMAP = [["#modes [data-m=select]", "tip.mode.select"], ["#modes [data-m=cable]", "tip.mode.cable"], ["#modes [data-m=ping]", "tip.mode.ping"], ["#modes [data-m=dhcp]", "tip.mode.dhcp"],
+const TIPMAP = [["#modes [data-m=select]", "tip.mode.select"], ["#modes [data-m=cable]", "tip.mode.cable"], ["#modes [data-m=ping]", "tip.mode.ping"], ["#modes [data-m=dhcp]", "tip.mode.dhcp"], ["#modes [data-m=zone]", "tip.mode.zone"],
   ["#lang", "tip.lang"], ["#scn", "tip.scn"], ["#load", "tip.load"], ["#cableBadge", "tip.badge"], ["#zin", "tip.zin"], ["#zout", "tip.zout"], ["#zfit", "tip.zfit"], ["#tbUndo", "tip.tbUndo"], ["#tbCancel", "tip.tbCancel"],
   ["#bAudit", "tip.bAudit"], ["#bPower", "tip.bPower"], ["#bProbe", "tip.bProbe"], ["#bPorts", "tip.bPorts"], ["#ver", "tip.ver"], ["#cin", "tip.cin"], ["#deld", "tip.deld"], ["#delc", "tip.delc"], ["#ipi", "tip.ipi"], ["#ipa", "tip.ipa"], ["#ipp", "tip.ipp"], ["#ipset", "tip.ipset"],
   ["#palette h4:first-child", "tip.pal"], ["#palette h4:nth-of-type(2)", "tip.cables"], ["#menu", "tip.menu"], ["#audit .mx", "tip.matrix"], ["#audit .lvl", "tip.level"],
@@ -194,9 +194,10 @@ function draw() {
   baseScale = Math.max(2, Math.min((b.width - 40) / W, (b.height - 70) / H)); scale = baseScale * view.z; ox = 20 + view.px; oy = 20 + view.py; $("scale").textContent = t("scale", { w: W, h: H });
   const g = svgEl("g", {}, p);
   const bg = svgEl("rect", { id: "floor", x: X(0), y: Y(0), width: W * scale, height: H * scale, fill: "#101b26", stroke: "#3b5068", "stroke-width": 2 }, g);
-  bg.addEventListener("pointerdown", (e) => { pan = { sx: e.clientX, sy: e.clientY, px: view.px, py: view.py, moved: false, ev: e }; $("plan").setPointerCapture(e.pointerId); });
+  bg.addEventListener("pointerdown", (e) => { if (mode === "zone") { const m = toM(e); zdraft = { x0: Math.max(0, Math.min(W, m.x)), y0: Math.max(0, Math.min(H, m.y)), x1: m.x, y1: m.y }; $("plan").setPointerCapture(e.pointerId); return; } pan = { sx: e.clientX, sy: e.clientY, px: view.px, py: view.py, moved: false, ev: e }; $("plan").setPointerCapture(e.pointerId); });
   for (let m = 5; m < W; m += 5) svgEl("line", { x1: X(m), y1: Y(0), x2: X(m), y2: Y(H), stroke: "#1b2a39", "pointer-events": "none" }, g);
   for (let m = 5; m < H; m += 5) svgEl("line", { x1: X(0), y1: Y(m), x2: X(W), y2: Y(m), stroke: "#1b2a39", "pointer-events": "none" }, g);
+  drawZones(g);
   (rep.floorplan.walls || []).forEach((w) => svgEl("line", { x1: X(w.x1), y1: Y(w.y1), x2: X(w.x2), y2: Y(w.y2), stroke: "#8a9bb0", "stroke-width": 5, "stroke-linecap": "round", "pointer-events": "none" }, g));
   rep.devices.filter((d) => d.kind === "ap").forEach((a) => svgEl("circle", { cx: X(a.x), cy: Y(a.y), r: Math.min(a.coverage_m, 150) * scale, fill: "#35a7ff10", stroke: "#35a7ff55", "stroke-dasharray": "5 5", "pointer-events": "none" }, g));
   rep.wifi.forEach((w) => { if (w.ap) { const a = pos(w.ap), c = pos(w.client); svgEl("line", { x1: X(a.x), y1: Y(a.y), x2: X(c.x), y2: Y(c.y), stroke: "#35a7ff", "stroke-dasharray": "2 4", "pointer-events": "none" }, g); const t = svgEl("text", { x: (X(a.x) + X(c.x)) / 2, y: (Y(a.y) + Y(c.y)) / 2 - 5, class: "tip", "text-anchor": "middle", "pointer-events": "none" }, g); t.textContent = `${w.rssi} dBm`; } });
@@ -229,6 +230,7 @@ function draw() {
       t.textContent = shortIf(ifn);
     });
   });
+  drawZoneHandles(g);
 }
 function midpoint(pts) { const half = plen(pts) / 2; let acc = 0; for (let i = 1; i < pts.length; i++) { const s = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y); if (acc + s >= half) { const f = (half - acc) / (s || 1); return { x: pts[i - 1].x + f * (pts[i].x - pts[i - 1].x), y: pts[i - 1].y + f * (pts[i].y - pts[i - 1].y) }; } acc += s; } return pts[0]; }
 
@@ -238,12 +240,56 @@ function onNodeDown(e, d) {
   if (mode === "select") { drag = { name: d.name, sx: e.clientX, sy: e.clientY, moved: false }; $("plan").setPointerCapture(e.pointerId); }
   else onDeviceClick(d.name, e);
 }
-function tapFloor(e) { if (draft && mode === "cable") { const m = toM(e); draft.wp.push({ x: Math.max(0, Math.min(W, m.x)), y: Math.max(0, Math.min(H, m.y)) }); draw(); hint(); } else { sel = selCable = null; inspect(); draw(); } }
+function tapFloor(e) { if (draft && mode === "cable") { const m = toM(e); draft.wp.push({ x: Math.max(0, Math.min(W, m.x)), y: Math.max(0, Math.min(H, m.y)) }); draw(); hint(); } else { sel = selCable = selZone = null; inspect(); draw(); } }
+const ZCOL = "#35a7ff";
+function drawZones(g) {
+  const zs = (rep.floorplan.zones || []).slice();
+  if (zdraft) { const x = Math.min(zdraft.x0, zdraft.x1), y = Math.min(zdraft.y0, zdraft.y1); zs.push({ id: "_new", name: "", x, y, w: Math.abs(zdraft.x1 - zdraft.x0), h: Math.abs(zdraft.y1 - zdraft.y0), color: "" }); }
+  zs.forEach((z) => {
+    const c = z.color || ZCOL, x = X(z.x), y = Y(z.y), w = z.w * scale, h = z.h * scale, sl = z.id === selZone;
+    const zg = svgEl("g", { class: "zone" + (sl ? " sel" : ""), "data-zid": z.id }, g);
+    svgEl("rect", { x, y, width: w, height: h, fill: c, "fill-opacity": 0.13, "pointer-events": "none" }, zg);
+    let label = z.name || "", tw = 0, txt = null;
+    if (label && w > 40) {
+      txt = svgEl("text", { x: x + 14, y: y + 4, fill: z.color || "#9fd3ff", "font-size": 12, "font-weight": 600, "pointer-events": "all", style: "cursor:pointer;user-select:none" }, zg);
+      txt.textContent = label; tw = txt.getBBox().width;
+      while (tw > w - 34 && label.length > 1) { label = label.slice(0, -1); txt.textContent = label + "…"; tw = txt.getBBox().width; }
+    }
+    const gapA = x + 8, gapB = x + 14 + tw + 6;
+    const d = txt ? `M${gapB} ${y}H${x + w}V${y + h}H${x}V${y}H${gapA}` : `M${x} ${y}H${x + w}V${y + h}H${x}Z`;
+    const edge = svgEl("path", { d, fill: "none", stroke: c, "stroke-opacity": z.id === "_new" ? 0.9 : sl ? 1 : 0.7, "stroke-width": sl ? 2.5 : 1.5, "stroke-dasharray": z.id === "_new" ? "6 4" : "", "pointer-events": "none" }, zg);
+    if (z.id !== "_new") {
+      const hit = svgEl("path", { d: `M${x} ${y}H${x + w}V${y + h}H${x}Z`, fill: "none", stroke: "transparent", "stroke-width": 10, "pointer-events": "stroke", style: "cursor:pointer" }, zg);
+      const pick = (e) => { if (mode !== "select" && mode !== "zone") return; e.stopPropagation(); selZone = z.id; sel = selCable = null; closeMenu(); window.openRight && window.openRight(); zres = { id: z.id, h: "move", sx: e.clientX, sy: e.clientY, o: { x: z.x, y: z.y, w: z.w, h: z.h }, moved: false }; $("plan").setPointerCapture(e.pointerId); inspect(); draw(); };
+      hit.addEventListener("pointerdown", pick); if (txt) txt.addEventListener("pointerdown", pick);
+      hit.setAttribute("data-tip", "tip.zone.border"); if (txt) txt.setAttribute("data-tip", "tip.zone.border");
+    }
+  });
+}
+function drawZoneHandles(g) {
+  const z = (rep.floorplan.zones || []).find((q) => q.id === selZone); if (!z) return;
+  const x = X(z.x), y = Y(z.y), w = z.w * scale, h = z.h * scale;
+  [["nw", x, y], ["n", x + w / 2, y], ["ne", x + w, y], ["e", x + w, y + h / 2], ["se", x + w, y + h], ["s", x + w / 2, y + h], ["sw", x, y + h], ["w", x, y + h / 2]].forEach(([k, hx, hy]) => {
+    const r = svgEl("rect", { x: hx - 5, y: hy - 5, width: 10, height: 10, fill: "#0d1620", stroke: z.color || ZCOL, "stroke-width": 2, style: `cursor:${k}-resize`, "data-tip": "tip.zone.handle" }, g);
+    r.addEventListener("pointerdown", (e) => { e.stopPropagation(); zres = { id: z.id, h: k, sx: e.clientX, sy: e.clientY, o: { x: z.x, y: z.y, w: z.w, h: z.h }, moved: false }; $("plan").setPointerCapture(e.pointerId); });
+  });
+}
+function zoneDrag(e) {
+  const z = (rep.floorplan.zones || []).find((q) => q.id === zres.id); if (!z) { zres = null; return; }
+  const dx = (e.clientX - zres.sx) / scale, dy = (e.clientY - zres.sy) / scale, o = zres.o, k = zres.h;
+  if (!zres.moved && Math.hypot(e.clientX - zres.sx, e.clientY - zres.sy) < 4) return; zres.moved = true;
+  let x0 = o.x, y0 = o.y, x1 = o.x + o.w, y1 = o.y + o.h;
+  if (k === "move") { const mx = Math.max(-o.x, Math.min(W - o.x - o.w, dx)), my = Math.max(-o.y, Math.min(H - o.y - o.h, dy)); x0 += mx; x1 += mx; y0 += my; y1 += my; }
+  else { if (k.includes("w")) x0 = Math.min(x1 - 1, Math.max(0, o.x + dx)); if (k.includes("e")) x1 = Math.max(x0 + 1, Math.min(W, o.x + o.w + dx)); if (k.includes("n")) y0 = Math.min(y1 - 1, Math.max(0, o.y + dy)); if (k.includes("s")) y1 = Math.max(y0 + 1, Math.min(H, o.y + o.h + dy)); }
+  z.x = +x0.toFixed(1); z.y = +y0.toFixed(1); z.w = +(x1 - x0).toFixed(1); z.h = +(y1 - y0).toFixed(1); draw(); inspect();
+}
 function zoomAt(f, cx, cy) { const r = $("plan").getBoundingClientRect(), mx = (cx - r.left - ox) / scale, my = (cy - r.top - oy) / scale; view.z = Math.max(0.5, Math.min(10, view.z * f)); const ns = baseScale * view.z; view.px = cx - r.left - 20 - mx * ns; view.py = cy - r.top - 20 - my * ns; draw(); }
 function fitView() { view = { z: 1, px: 0, py: 0 }; draw(); }
 function onMove(e) {
   if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (ptrs.size === 2) { const [a, b] = [...ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y); if (pinch) zoomAt(d / pinch, (a.x + b.x) / 2, (a.y + b.y) / 2); pinch = d; pan = null; drag = null; return; }
+  if (zdraft) { const m = toM(e); zdraft.x1 = Math.max(0, Math.min(W, m.x)); zdraft.y1 = Math.max(0, Math.min(H, m.y)); draw(); return; }
+  if (zres) { zoneDrag(e); return; }
   if (pan) { if (!pan.moved && Math.hypot(e.clientX - pan.sx, e.clientY - pan.sy) < 6) return; pan.moved = true; view.px = pan.px + e.clientX - pan.sx; view.py = pan.py + e.clientY - pan.sy; draw(); return; }
   if (drag) { if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 4) return; drag.moved = true; const m = toM(e), p = pos(drag.name); p.x = Math.max(0, Math.min(W, m.x)); p.y = Math.max(0, Math.min(H, m.y));
     rep.cables.forEach((c) => { c.points[0] = { x: pos(c.a).x, y: pos(c.a).y }; c.points[c.points.length - 1] = { x: pos(c.b).x, y: pos(c.b).y }; c.length_m = +plen(c.points).toFixed(1); }); draw(); }
@@ -251,6 +297,10 @@ function onMove(e) {
 }
 async function onUp(e) {
   ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch = null;
+  if (zdraft) { const q = zdraft; zdraft = null; const x = Math.min(q.x0, q.x1), y = Math.min(q.y0, q.y1), w = Math.abs(q.x1 - q.x0), h = Math.abs(q.y1 - q.y0);
+    if (w < 1 || h < 1) { draw(); return; }
+    const before = new Set((rep.floorplan.zones || []).map((z) => z.id)); if (await act("/sandbox/zone", { x, y, w, h })) { const nz = (rep.floorplan.zones || []).find((z) => !before.has(z.id)); if (nz) { selZone = nz.id; sel = selCable = null; window.openRight && window.openRight(); inspect(); draw(); } } else draw(); return; }
+  if (zres) { const r = zres; zres = null; const z = (rep.floorplan.zones || []).find((q) => q.id === r.id); if (r.moved && z) await act("/sandbox/zone/update", { id: z.id, x: z.x, y: z.y, w: z.w, h: z.h }); else { inspect(); draw(); } return; }
   if (pan) { const p = pan; pan = null; if (!p.moved) tapFloor(e); return; }
   if (!drag) return; const d = drag; drag = null;
   if (d.moved) { const p = pos(d.name); await act("/sandbox/move", { name: d.name, x: p.x, y: p.y }); }
@@ -324,6 +374,16 @@ function inspect() {
   if (selCable) { const c = rep.cables.find((x) => x.a === selCable.a && x.a_if === selCable.a_if); if (!c) { selCable = null; return inspect(); }
     b.className = ""; b.innerHTML = `<div><b>${t("insp.cable")}</b>${cname(c.type)}</div><div><b>${t("insp.ends")}</b>${c.a} ${c.a_if} ↔ ${c.b} ${c.b_if}</div><div><b>${t("insp.length")}</b>${t("insp.length.v", { len: c.length_m, max: c.max_m })}</div><div><b>${t("insp.bends")}</b>${c.route.length}</div><div><b>${t("insp.link")}</b>${c.ok ? t("insp.up") : t("insp.down")}</div><button class="btn danger" id="delc">${t("insp.rmcable")}</button>`;
     $("delc").onclick = () => { selCable = null; act("/sandbox/cable/delete", { device: c.a, interface: c.a_if }); }; return; }
+  if (selZone && (sel || selCable)) selZone = null;
+  const zn = selZone && (rep.floorplan.zones || []).find((q) => q.id === selZone); if (selZone && !zn) selZone = null;
+  if (zn) { b.className = ""; b.innerHTML = `<div class="kv"><b>${t("insp.zone")}</b></div><div class="kv"><b>${t("insp.name")}</b><input id="zn" value="${esc(zn.name)}" maxlength="40" data-tip="tip.zone.name"> <input id="zc" type="color" value="${zn.color || ZCOL}" data-tip="tip.zone.color" style="width:34px;padding:0"> <button class="btn" id="zcr" data-tip="tip.zone.colorreset">${t("zone.reset")}</button></div>` +
+      `<div class="kv" data-tip="tip.zone.rect"><b>${t("zone.rect")}</b>` + ["x", "y", "w", "h"].map((k) => `${k.toUpperCase()} <input class="zr" data-zk="${k}" value="${zn[k]}" size="3" style="width:38px">`).join(" ") + ` <button class="btn" id="zrb" data-tip="tip.zone.apply">${t("zone.apply")}</button></div><button class="btn danger" id="zdel" data-tip="tip.zone.delete">${t("zone.delete")}</button>`;
+    const zname = () => act("/sandbox/zone/update", { id: zn.id, name: $("zn").value });
+    $("zn").onkeydown = (e) => { if (e.key === "Enter") zname(); }; $("zn").onchange = zname;
+    $("zc").onchange = () => act("/sandbox/zone/update", { id: zn.id, color: $("zc").value }); $("zcr").onclick = () => act("/sandbox/zone/update", { id: zn.id, color: "#35a7ff" });
+    const zrect = () => { const v = {}; document.querySelectorAll(".zr").forEach((i) => v[i.dataset.zk] = i.value.replace(",", ".")); act("/sandbox/zone/update", { id: zn.id, ...v }); };
+    $("zrb").onclick = zrect; document.querySelectorAll(".zr").forEach((i) => i.onkeydown = (e) => { if (e.key === "Enter") zrect(); });
+    $("zdel").onclick = () => { selZone = null; act("/sandbox/zone/delete", { id: zn.id }); }; return; }
   if (!sel || !dev(sel)) { b.className = "muted"; b.textContent = t("panel.none"); return; } b.className = "";
   const d = dev(sel), p = pos(sel), r = rep.devices.find((x) => x.name === d.name) || {}, ifs = Array.isArray(d.interfaces) ? d.interfaces : Object.values(d.interfaces || {});
   const peers = {}; rep.cables.forEach((c) => { if (c.a === sel) peers[c.a_if] = c; if (c.b === sel) peers[c.b_if] = c; });
@@ -508,3 +568,5 @@ function initPanels() {
   $("palette").addEventListener("transitionend", () => rep && draw()); $("side").addEventListener("transitionend", () => rep && draw());
 }
 boot(); initTips(); initFold(); initPanels();
+
+window.addEventListener("keydown", (e) => { if ((e.key === "Delete" || e.key === "Backspace") && selZone && !/INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || "")) { const id = selZone; selZone = null; act("/sandbox/zone/delete", { id }); } });

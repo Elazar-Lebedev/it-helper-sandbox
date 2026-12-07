@@ -567,6 +567,49 @@ class Sandbox:
             raise SandboxError("VLANs live on a switch", "no_switch", device=name)
         return dev
 
+    # ---- zones: purely visual labelled rectangles on the floor plan (no network meaning)
+    def _zone_vals(self, x, y, w, h, name, color):
+        import re
+        try:
+            x, y, w, h = (round(float(v), 1) for v in (x, y, w, h))
+        except (TypeError, ValueError):
+            raise SandboxError("Zone position and size must be numbers", "zone_bad")
+        fw, fh = float(self.floorplan.get("width_m", 60)), float(self.floorplan.get("height_m", 35))
+        x0, y0 = max(0.0, min(x, fw)), max(0.0, min(y, fh))
+        x1, y1 = max(0.0, min(x + w, fw)), max(0.0, min(y + h, fh))
+        if x1 - x0 < 1 or y1 - y0 < 1:
+            raise SandboxError("A zone must be at least 1 m by 1 m and inside the floor plan", "zone_small")
+        name = " ".join(str(name or "").split())[:40]
+        color = str(color or "").strip()
+        if color and not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+            raise SandboxError("Zone colour must look like #35a7ff", "zone_color")
+        return round(x0, 1), round(y0, 1), round(x1 - x0, 1), round(y1 - y0, 1), name, color.lower()
+
+    def add_zone(self, x, y, w, h, name="", color=""):
+        zs = self.floorplan.setdefault("zones", [])
+        if len(zs) >= 100:
+            raise SandboxError("At most 100 zones", "zone_many")
+        x, y, w, h, name, color = self._zone_vals(x, y, w, h, name, color)
+        n = 1 + max([int(z["id"][1:]) for z in zs if str(z.get("id", "")).startswith("z") and z["id"][1:].isdigit()] or [0])
+        zs.append({"id": f"z{n}", "name": name or f"Zone {n}", "x": x, "y": y, "w": w, "h": h, "color": color})
+        return f"z{n}"
+
+    def _zone(self, zid):
+        z = next((z for z in self.floorplan.get("zones", []) if z.get("id") == zid), None)
+        if not z:
+            raise SandboxError(f"No zone {zid}", "zone_missing", id=zid)
+        return z
+
+    def update_zone(self, zid, **kw):
+        z = self._zone(zid)
+        v = {k: kw.get(k, z.get(k, "")) if kw.get(k) is not None else z.get(k, "") for k in ("x", "y", "w", "h", "name", "color")}
+        x, y, w, h, name, color = self._zone_vals(v["x"], v["y"], v["w"], v["h"], v["name"] or z["name"], v["color"])
+        z.update(x=x, y=y, w=w, h=h, name=name or z["name"], color=color)
+
+    def del_zone(self, zid):
+        z = self._zone(zid)
+        self.floorplan["zones"].remove(z)
+
     def add_vlan(self, name: str, vid, vname: str = ""):
         dev = self._switch(name)
         try:
@@ -1174,6 +1217,14 @@ class Sandbox:
     def from_spec(cls, spec: dict) -> "Sandbox":
         sb = cls(spec.get("floorplan"))
         sb.floorplan.setdefault("walls", [])
+        zs, sb.floorplan["zones"] = sb.floorplan.get("zones") or [], []
+        for z in zs:   # re-validate saved zones; a bad one becomes a problem entry, not a crash
+            try:
+                zid = sb.add_zone(z.get("x"), z.get("y"), z.get("w"), z.get("h"), z.get("name"), z.get("color"))
+                if isinstance(z.get("id"), str) and z["id"] not in [q["id"] for q in sb.floorplan["zones"]]:
+                    sb.floorplan["zones"][-1]["id"] = z["id"]
+            except SandboxError as exc:
+                sb.problems.append({"zone": z.get("name"), "error": str(exc)})
         sb.policy = spec.get("policy")
         for d in spec.get("devices", []):
             try:
